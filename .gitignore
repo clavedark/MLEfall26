@@ -27,6 +27,9 @@ data/*
 # Published (2026-08-28), linked from the Data page. The Oneal & Russett (1997)
 # dyad-year extract used in the binary, likelihood, and maximization decks.
 !data/dp.dta
+# Published (2026-11-15), linked from the Data page. Replication data for Clark
+# (2001, JCR), monthly US foreign policy choices; used in the Choice I and II decks.
+!data/nominaldata.dta
 # Published (2026-09-09), linked from the Data page. Leader-year file built from
 # Archigos 4.1 for exercise #4. Archigos is openly distributed by its authors;
 # this is a derived reshape of it, credited on the Data page.
@@ -99,6 +102,9 @@ readings/*
 # released deck: continuous-time hazards (Weeks 10-11 combined; exponential, Weibull,
 # Cox, ties and PH, split populations, counts and hazards)
 !haz-cont26.qmd
+# released deck: choice models I (multinomial and conditional logit, the random
+# utility model, IIA as the i.i.d. assumption)
+!choiceA26.qmd
 # released: codebook for the CES data used in exercise #1
 !cescodebook26.qmd
 # released IN-CLASS TEMPLATE, and the only exercise-family file published as
@@ -149,6 +155,8 @@ docs/*
 !docs/countB26.html
 # released deck: continuous-time hazards
 !docs/haz-cont26.html
+# released deck: choice models I
+!docs/choiceA26.html
 # released: codebook for the CES data used in exercise #1
 !docs/cescodebook26.html
 # released EXERCISE: only the rendered page. `ex12026.qmd` stays ignored above --
@@ -227,6 +235,7 @@ causalinfidelity26.R
 causallens26.R
 discretehazards26.R
 countA26.R
+haz-cont26-demo.R
 likelihood26.R
 prediction26.R
 

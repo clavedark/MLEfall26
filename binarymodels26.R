@@ -1,20 +1,37 @@
-# ==============================================================================
+# ============================================================================
 # binarymodels26.R
 # Code from binarymodels26.qmd -- "Binary Response Models" (606J-MLE, Fall 2026).
-# Auto-extracted with knitr::purl(); each block below is marked
-#   ## ----<chunk label>----   matching the chunk in the .qmd.
 #
-# HOW TO RUN: open from the MLEfall26/ project folder (or setwd() there) so that
-# here::here(), source("_common.R"), and the data/ files all resolve. Then run
-# top to bottom, or step through block by block for a live demo.
-# Packages used (loaded in the setup block): tidyverse, haven, patchwork,
-# modelsummary, broom, marginaleffects.
-# ==============================================================================
+# Every code block from the deck, in document order, with the Quarto chunk
+# options (#| echo, #| label, #| fig-width, ...) stripped out. Each block is
+# marked with its number, its chunk label, and the section it comes from, so
+# you can find it in the rendered notes and run it on its own in class.
+#
+# HOW TO RUN: open from the MLEfall26/ project folder (or setwd() there) so
+# that here::here(), source("_common.R"), and data/ all resolve. Run block
+# [01] first -- it loads the packages and the palette -- then any block you
+# like; later blocks reuse objects made by earlier ones.
+#
+# Dropped as render-only: options(htmltools.dir.version), knitr::opts_chunk$set().
+#
+# Packages (loaded in block [01]): here, tidyverse, haven, patchwork, modelsummary, broom, marginaleffects.
+#
+# CONTENTS
+#   [01] setup                      packages, palette, seed
+#   [02] load-data                  Example — Democratic Peace data
+#   [03] fig-lpm-bounds             Predictions out of bounds
+#   [04] lpm-residuals              Heteroskedastic, non-normal residuals
+#   [05] fig-latent-threshold       The latent variable motivation
+#   [06] fig-mapping                The link function
+#   [07] estimate                   Estimation
+#   [08] predicted-probs            Predicted probabilities
+#   [09] linear-me                  Marginal effects
+#   [10] fig-slide-me               Marginal effects
+#   [11] fig-max-me                 Probit marginal effects
+#   [12] marginal-effects           Probit marginal effects
+# ============================================================================
 
-## ----setup, include=FALSE, echo=FALSE, warning=FALSE--------------------------
-options(htmltools.dir.version = FALSE)
-knitr::opts_chunk$set(fig.retina = 2, fig.align = "center",
-                      warning = FALSE, error = FALSE, message = FALSE)
+# -- [01] setup ---------------------------------------------  packages, palette, seed
 
 library(here)
 library(tidyverse)
@@ -30,19 +47,13 @@ source(here::here("_common.R"))
 set.seed(20260520)
 
 
-## ----load-data----------------------------------------------------------------
-#| echo: false
-#| code-fold: false
+# -- [02] load-data ------------------------  Example — Democratic Peace data
 
 dp <- read_dta(here::here("data", "dp.dta"))
 dp$lncaprat <- log(dp$caprat)   # a capability ratio is multiplicative, so model it on the log scale
 
 
-## ----lpm-vs-logit, message=FALSE, warning=FALSE-------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
-#| label: fig-lpm-bounds
+# -- [03] fig-lpm-bounds -------------------------  Predictions out of bounds
 
 # I fit the two binary models and OLS on the same specification, to compare
 # what each one predicts.
@@ -73,10 +84,7 @@ ggplot(preds, aes(x = logit, y = ols, color = dispute)) +
   theme_minimal()
 
 
-## ----lpm-residuals------------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
+# -- [04] lpm-residuals --------------  Heteroskedastic, non-normal residuals
 
 tibble(resid = residuals(m_ols), dispute = factor(dp$dispute)) %>%
   ggplot(aes(x = resid, color = dispute)) +
@@ -87,13 +95,7 @@ tibble(resid = residuals(m_ols), dispute = factor(dp$dispute)) %>%
   theme_minimal()
 
 
-## ----latent-threshold---------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
-#| label: fig-latent-threshold
-#| fig-width: 9
-#| fig-height: 6.8
+# -- [05] fig-latent-threshold --------------  The latent variable motivation
 
 # TOP: the latent bell y* = xb + e ~ N(xb, 1); the shaded area past the fixed
 # threshold at 0 is Pr(y=1). That area = 1 - Phi(-xb) = Phi(xb) (standardize --
@@ -140,13 +142,7 @@ p_cdf <- ggplot(cdf_df, aes(xb, p)) +
 p_bells / p_cdf
 
 
-## ----mapping-viz--------------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
-#| label: fig-mapping
-#| fig-width: 8
-#| fig-height: 5
+# -- [06] fig-mapping ------------------------------------  The link function
 
 # The two CDFs as translators from the linear predictor to a probability,
 # with a few (xb, pi) pairs marked on the logit curve.
@@ -177,10 +173,7 @@ ggplot(curve_df, aes(xb, logit)) +
   theme_minimal()
 
 
-## ----estimate-----------------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
+# -- [07] estimate ----------------------------------------------  Estimation
 
 modelsummary(
   list("Logit" = m_logit, "Probit" = m_probit),
@@ -194,21 +187,18 @@ modelsummary(
 )
 
 
-## ----predicted-probs----------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
+# -- [08] predicted-probs --------------------------  Predicted probabilities
 
 # At-means (adjusted) predictions: democracy varies across its range; the other
 # x-variables are held at representative values -- the mode for the binary
 # covariates (border, ally), the median for skewed capability ratio.
 # (datagrid's default would hold numerics at their mean; I set them
 # to the mode/median to address skewness)
-modal <- function(x) as.numeric(names(which.max(table(x))))
+modal <- function(x) as.numeric(names(which.max(table(x)))) #function to find mode - R lacks such a function
 
 preds_dem <- predictions(
   m_logit,
-  newdata = datagrid(deml   = seq(-10, 10, length.out = 21),
+  newdata = datagrid(deml   = seq(-10, 10, length.out = 21), #functions from "marginaleffects" library to generate data for predictions
                      border = modal(dp$border),
                      ally   = modal(dp$ally),
                      lncaprat = median(dp$lncaprat, na.rm = TRUE))
@@ -224,10 +214,7 @@ ggplot(preds_dem, aes(deml, estimate)) +
   theme_minimal()
 
 
-## ----linear-me----------------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
+# -- [09] linear-me ---------------------------------------  Marginal effects
 
 me_line <- tibble(x = seq(0, 10, 0.1), y = 2 * x)
 
@@ -240,13 +227,7 @@ ggplot(me_line, aes(x, y)) +
   theme_minimal()
 
 
-## ----slide-me-----------------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
-#| label: fig-slide-me
-#| fig-width: 8
-#| fig-height: 5
+# -- [10] fig-slide-me ------------------------------------  Marginal effects
 
 # The marginal effect of a covariate is the SLOPE of the link at the point where
 # a case sits. For the logit that slope is the density lambda(xb), which works out
@@ -283,13 +264,7 @@ ggplot(sig, aes(xb, p)) +
   theme_minimal()
 
 
-## ----max-me-------------------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
-#| label: fig-max-me
-#| fig-width: 8
-#| fig-height: 5
+# -- [11] fig-max-me -------------------------------  Probit marginal effects
 
 # Each link's PDF is the slope of its CDF, and the PDF's peak (at xb = 0) is the
 # largest marginal-effect weight: 0.25 for the logit, 0.399 for the probit.
@@ -317,10 +292,7 @@ ggplot(dens, aes(z)) +
   theme_minimal()
 
 
-## ----marginal-effects---------------------------------------------------------
-#| echo: true
-#| code-fold: true
-#| code-summary: "code"
+# -- [12] marginal-effects -------------------------  Probit marginal effects
 
 ames <- avg_slopes(m_logit)
 
@@ -328,4 +300,3 @@ ames %>%
   as_tibble() %>%
   dplyr::select(term, estimate, std.error, conf.low, conf.high) %>%
   knitr::kable(digits = 3, caption = "Average marginal effects, logit")
-

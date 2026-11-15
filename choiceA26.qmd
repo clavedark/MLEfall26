@@ -1,0 +1,1505 @@
+---
+title: "Choice Models I"
+author: "Dave Clark"
+institute: "Binghamton University"
+date: 2026-11-15   # first published this day; pinned so re-renders stop restamping it
+bibliography: refs606.bib
+title-block-banner: TRUE
+format:
+  html: default
+editor: source
+embed-resources: true
+cache: true
+filters:
+  - parse-latex
+---
+
+```{r setup, include=FALSE, echo=FALSE, warning=FALSE, cache=FALSE}
+#| cache.extra: !expr tools::md5sum("_common.R")
+options(htmltools.dir.version = FALSE)
+
+# cache.extra above: knitr keys the cache on the chunk's own code, not on files
+# it sources, so a palette edit in _common.R would otherwise leave cached figures
+# drawing the old colors.
+
+# R starts in the C locale here, which cannot encode non-ASCII characters. Any
+# Greek letter, minus sign, or +/- typed into a ggplot title, subtitle, axis
+# label, or annotation gets drawn as the literal text <U+03B1>. Setting a UTF-8
+# ctype fixes it for the whole document.
+Sys.setlocale("LC_CTYPE", "en_US.UTF-8")
+
+knitr::opts_chunk$set(fig.retina = 2, fig.align = "center",
+                      warning = FALSE, error = FALSE, message = FALSE)
+
+library(here)
+library(tidyverse)
+library(haven)
+library(patchwork)
+library(modelsummary)
+library(kableExtra)
+library(nnet)             # multinom
+library(survival)         # clogit
+library(marginaleffects)
+
+source("_common.R")   # Binghamton palette + theme_bu()
+
+set.seed(20261112)
+```
+
+<style>
+table, th, td { font-size: 18px; }
+tr:nth-child(odd) { background-color: #f2f2f2; }
+</style>
+
+# Goals
+
+A president facing a hostile Congress and rising unemployment can do nothing abroad, start a militarized dispute, file a trade complaint, or do both. A voter can choose among three or four parties. A rebel group can negotiate, fight, or splinter. None of these outcomes is ordered, and none is binary. This week:
+
+- **The multinomial logit is the binary logit with more alternatives.** Same link, same likelihood, same interpretation problems, just more of them. We'll build it directly from the binary model.
+- **The random utility model** produces the logit, binary or multinomial, from a model of choosers who pick the alternative with the highest utility. The distribution we assume for the unobserved part of utility is what produces the logit.
+- **Estimating and interpreting** the multinomial logit on US foreign policy choices, 1945–1994: coefficients are comparisons to a reference category, so the quantities of interest have to be predicted probabilities.
+- **The conditional logit** is the general model, and the multinomial logit is a special case of it. The only difference is the data: one row per chooser per alternative ($J \times N$ rows) instead of one per chooser ($N$), which lets attributes of the alternatives enter the model. We'll use it to model Republican voters' choice among Trump, Cruz, and Rubio in early 2016.
+- **Independence of irrelevant alternatives (IIA).** IIA says that how choosers weigh two alternatives against each other doesn't depend on what else is on the menu. Suppose voters choose the Right party over the Center two to one, and a Far Right party enters the race. IIA says the ratio stays two to one, so the new party has to take its votes from the Left, Center, and Right in proportion to their shares. Most of us would expect it to take its votes mostly from the Right. IIA comes from the same assumption that produces the logit, that the unobserved parts of utility are independent and identically distributed. Next week takes up how to assess it and what to do about it.
+
+Here's the punchline, so you know where we are going. Everything in the binary logit carries over. What's new is that with three or more alternatives, the i.i.d. assumption on the errors stops being harmless. With two alternatives it costs us nothing we can detect; with three it restricts how choosers substitute among alternatives. That restriction is IIA.
+
+## The process
+
+::: {.callout-note title="Building a maximum likelihood model"}
+1.  **Observe** $y$; consider its distribution; write down its PMF. This week, $y$ takes one of $J$ unordered values, so the distribution is the **categorical** (a multinomial with one trial) — the binomial's Bernoulli with more than two outcomes.
+2.  **Write the joint probability of the data** under that distribution.
+3.  **Rewrite the joint probability as a likelihood.**
+4.  **Simplify** — take logs.
+5.  **Parameterize** — and now there are $J$ probabilities to parameterize instead of one. Each gets its own linear predictor, $x_i\beta_j$, with one of them fixed at zero.
+6.  **Choose a link function** — the multinomial logit link, $e^{x_i\beta_j}/\sum_k e^{x_i\beta_k}$. We'll see it falls out of a model of utility maximization.
+:::
+
+## Unordered choices
+
+It's common to have data where individuals choose among multiple, unordered outcomes:
+
+- voters choosing among parties or candidates.
+- governments choosing among foreign policy tools.
+- rebel groups choosing among strategies.
+- legislators choosing among committees, or students choosing among graduate programs.
+
+Any outcome *can* be ordered; not every outcome *should* be. If we use an ordered model on unordered data, the parameters are likely to be biased and not to make sense. If we use an unordered model on ordered data, we neglect some of the information in $y$, so the model is less efficient, but the consequences are not as severe. When it's unclear whether the outcome is ordered, the unordered model is the safer one to estimate.
+
+
+# From two choices to many
+
+## The binary logit, written as a choice between two alternatives
+
+Recall the binary logit:[^logit-forms]
+
+$$
+Pr(y_i=1) = \frac{e^{x_i\beta}}{1+e^{x_i\beta}}
+$$
+
+[^logit-forms]: You'll also see the logit written as $1/(1+e^{-x_i\beta})$. The two are the same function. Multiply the numerator and the denominator by $e^{-x_i\beta}$, and use $e^{x_i\beta}e^{-x_i\beta} = e^{0} = 1$:
+
+    $$
+    \begin{aligned}
+    \frac{e^{x_i\beta}}{1+e^{x_i\beta}} &= \frac{e^{x_i\beta}\,e^{-x_i\beta}}{\left(1+e^{x_i\beta}\right)e^{-x_i\beta}} \\
+    &= \frac{e^{x_i\beta}\,e^{-x_i\beta}}{e^{-x_i\beta}+e^{x_i\beta}\,e^{-x_i\beta}} \\
+    &= \frac{1}{e^{-x_i\beta}+1} \\
+    &= \frac{1}{1+e^{-x_i\beta}}
+    \end{aligned}
+    $$
+
+    Both forms come up below: the random utility derivation produces the second, $1/(1+e^{-a})$, and we convert it to the first.
+
+Here's the same thing written a different way. Give each of the two outcomes its own linear predictor — $x_i\beta_0$ for $y=0$ and $x_i\beta_1$ for $y=1$ — and write the probability of each as its exponentiated linear predictor divided by the sum of both:
+
+$$
+\begin{aligned}
+Pr(y_i=1) &= \frac{e^{x_i\beta_1}}{e^{x_i\beta_0}+e^{x_i\beta_1}} \\
+Pr(y_i=0) &= \frac{e^{x_i\beta_0}}{e^{x_i\beta_0}+e^{x_i\beta_1}}
+\end{aligned}
+$$
+
+Now set $\beta_0 = 0$. Since $e^{x_i \cdot 0} = e^0 = 1$, this is
+
+$$
+\begin{aligned}
+Pr(y_i=1) &= \frac{e^{x_i\beta_1}}{1+e^{x_i\beta_1}} \\
+Pr(y_i=0) &= \frac{1}{1+e^{x_i\beta_1}}
+\end{aligned}
+$$
+
+which is the binary logit, with $\beta_1$ playing the role of $\beta$. These are not redundant statements. The second form says the binary logit *already* has two sets of coefficients, one per outcome, and we have quietly set one of them to zero. The zeros are the **reference category**. Every binary logit you have estimated compares the ones to the zeros; the coefficients measure how $x$ changes the log odds of a one *relative to* a zero.
+
+## Adding alternatives
+
+With that written down, the extension to $J$ alternatives is just more terms in the denominator. Suppose $y_i$ takes one of $J$ unordered values, $j = 1, 2, \ldots, J$. Give each alternative its own coefficient vector $\beta_j$. The probability of alternative $j$ is its exponentiated linear predictor over the sum across all $J$ alternatives:
+
+$$
+Pr(y_i=j) = \frac{e^{x_i\beta_j}}{\sum\limits_{k=1}^{J} e^{x_i\beta_k}}
+$$
+
+Two things make this a set of probabilities. Exponentiating keeps every term positive, so no probability is negative. Dividing by the sum makes the $J$ probabilities add to one. That's the whole construction.
+
+With three flavors of ice cream — chocolate, vanilla, strawberry — and strawberry as the reference category,
+
+$$
+\begin{aligned}
+Pr(y_i=\text{chocolate}) &= \frac{e^{x_i\beta_c}}{1+e^{x_i\beta_c}+e^{x_i\beta_v}} \\
+Pr(y_i=\text{vanilla}) &= \frac{e^{x_i\beta_v}}{1+e^{x_i\beta_c}+e^{x_i\beta_v}} \\
+Pr(y_i=\text{strawberry}) &= \frac{1}{1+e^{x_i\beta_c}+e^{x_i\beta_v}}
+\end{aligned}
+$$
+
+Drop vanilla from the menu and this is the binary logit again. The binary logit is the multinomial logit with $J = 2$.
+
+## Why one set of coefficients has to be zero
+
+The model as written above is not identified. Add the same vector $c$ to every $\beta_j$:
+
+$$
+\begin{aligned}
+\frac{e^{x_i(\beta_j+c)}}{\sum_k e^{x_i(\beta_k+c)}} &= \frac{e^{x_ic}\,e^{x_i\beta_j}}{\sum_k e^{x_ic}\,e^{x_i\beta_k}} \\
+&= \frac{e^{x_ic}\,e^{x_i\beta_j}}{e^{x_ic}\sum_k e^{x_i\beta_k}} \\
+&= \frac{e^{x_i\beta_j}}{\sum_k e^{x_i\beta_k}}
+\end{aligned}
+$$
+
+The $e^{x_ic}$ terms cancel, so every probability is unchanged. Infinitely many sets of coefficients produce exactly the same probabilities. Only the *differences* among the $\beta_j$ are identified. To identify the model and make it estimable, we the same thing as in the binary logit: fix one alternative's coefficients at zero. With $\beta_1 = 0$,
+
+$$
+\begin{aligned}
+Pr(y_i=1) &= \frac{1}{1+\sum\limits_{k=2}^{J} e^{x_i\beta_k}} \\
+Pr(y_i=j) &= \frac{e^{x_i\beta_j}}{1+\sum\limits_{k=2}^{J} e^{x_i\beta_k}}, \quad j = 2, \ldots, J
+\end{aligned}
+$$
+
+and we estimate $J-1$ coefficient vectors, each measuring the effect of $x$ on the log odds of $j$ *relative to* alternative 1:
+
+$$
+\ln\left[\frac{Pr(y_i=j)}{Pr(y_i=1)}\right] = x_i\beta_j
+$$
+
+Which alternative is the reference is arbitrary. Change it, and the coefficients change (they become comparisons to a different alternative), but the probabilities don't change at all. We'll verify that with data below.
+
+Put differently: a multinomial logit is a set of $J-1$ binary logits, each comparing one alternative to the reference, estimated together so the probabilities add to one. Keep that in mind; it comes back when we get to the IIA assumption.
+
+
+# The random utility model
+
+## Why derive it again?
+
+The construction above is a statistical one: we wanted $J$ positive numbers that add to one, and exponentiate-and-divide does that. It's fine, but it gives us no reason to prefer this function to any other that does the same job. The random utility model gives the reason. It derives the logit from a model of how people choose, and in doing so it tells us exactly what we are assuming about the choosers when we estimate a logit. This is useful also because it shows how we end up with the all-important IIA assumption.
+
+We've seen the two-alternative version already. In the [binary models slides](binarymodels26.html#the-latent-variable-motivation), the latent variable $y_i^*$ was the **net utility** of option 1 over option 0, and the binary model fell out of the choice rule "pick option 1 when its net utility is positive." Here's the general version, following @mcfadden1974.
+
+## Utility
+
+Chooser $i$ gets utility $U_{ij}$ from alternative $j$. Split it into a part we observe and a part we don't:
+
+$$
+U_{ij} = V_{ij} + \varepsilon_{ij}
+$$
+
+- $V_{ij}$ is the **systematic** (representative) utility — the part explained by things we measure. We parameterize it, $V_{ij} = x_i\beta_j$, so some variables, $x$, have effect $\beta_j$ on $i$'s utility for alternative $j$.
+- $\varepsilon_{ij}$ is the **stochastic** part — the unobserved, chooser-specific taste for alternative $j$. Everything that affects $i$'s utility for $j$ that we did not measure lives here.
+
+Each chooser has a complete and transitive ordering of the $J$ alternatives and picks the one with the highest utility. So $i$ chooses $j$ when $U_{ij}$ beats every other alternative:
+
+$$
+\begin{aligned}
+Pr(y_i=j) &= Pr(U_{ij} > U_{ik}\ \ \forall\, k \neq j) \\
+&= Pr(V_{ij} + \varepsilon_{ij} > V_{ik} + \varepsilon_{ik}\ \ \forall\, k \neq j) \\
+&= Pr(\varepsilon_{ik} - \varepsilon_{ij} < V_{ij} - V_{ik}\ \ \forall\, k \neq j)
+\end{aligned}
+$$
+
+Take a look at the last line (we went through this when we derived the model previously). Alternative $j$ wins when, for every other alternative, the unobserved advantage of that alternative over $j$ is smaller than $j$'s observed advantage over it. That happens when $V_{ij}$ is big, when $\varepsilon_{ij}$ is big, or both.
+
+To turn this into a probability we can compute, we need a distribution for the $\varepsilon_{ij}$. **That's the only new assumption in the model**, and everything that follows — the logit link and IIA — comes from it.
+
+## The error assumption
+
+McFadden's assumption: the $\varepsilon_{ij}$ are **independently and identically distributed type I extreme value** (also called the Gumbel distribution), with CDF and PDF
+
+$$
+\begin{aligned}
+F(\varepsilon) &= \exp\left(-e^{-\varepsilon}\right) \\
+f(\varepsilon) &= e^{-\varepsilon}\exp\left(-e^{-\varepsilon}\right)
+\end{aligned}
+$$
+
+Three pieces, and each does a separate job:
+
+- **Independent** — the unobserved part of $i$'s utility for $j$ tells us nothing about the unobserved part of $i$'s utility for $k$.
+- **Identically distributed** — every alternative's unobserved part has the same distribution, so the same variance.
+- **Type I extreme value** — the particular shape, chosen because it produces a closed-form probability.
+
+The Gumbel looks a lot like the normal but is skewed right, with a longer upper tail (@fig-gumbel). Its variance is $\pi^2/6 \approx 1.64$. This might look familiar: it's the error distribution behind the complementary log-log link, and behind the Weibull duration model.
+
+```{r}
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| label: fig-gumbel
+#| fig-cap: "The type I extreme value (Gumbel) density beside a normal density with the same mean and variance."
+#| fig-alt: "Two densities over the range minus 4 to 6. The normal curve is symmetric, centered at about 0.58. The Gumbel curve peaks earlier, at zero, with a height of about 0.37, and has a longer right tail than the normal."
+#| fig-height: 4
+
+# Gumbel density, and a normal matched on its mean (Euler's constant) and
+# variance (pi^2/6)
+gumbel_density <- function(e) exp(-e) * exp(-exp(-e))
+
+dens <- tibble(e = seq(-4, 6, length.out = 400)) %>%
+  mutate(Gumbel = gumbel_density(e),
+         Normal = dnorm(e, mean = 0.5772, sd = sqrt(pi^2 / 6))) %>%
+  pivot_longer(-e, names_to = "dist", values_to = "density")
+
+ggplot(dens, aes(x = e, y = density, color = dist, linetype = dist)) +
+  geom_line(linewidth = 1) +
+  scale_color_manual(values = bu_two) +
+  scale_linetype_manual(values = bu_two_lty) +
+  annotate("text", x = -0.6, y = 0.35, label = "Gumbel", color = bu_black, hjust = 1) +
+  annotate("text", x = 1.4, y = 0.31, label = "Normal", color = bu_black, hjust = 0) +
+  labs(x = expression(epsilon), y = "Density", color = NULL, linetype = NULL) +
+  theme_bu() +
+  theme(legend.position = "none")
+```
+
+## Two alternatives: the binary logit
+
+Start where we started before, with two alternatives, 0 and 1. Chooser $i$ picks 1 when $U_{i1} > U_{i0}$. Move the observed parts of utility to one side and the unobserved parts to the other:
+
+$$
+\begin{aligned}
+Pr(y_i=1) &= Pr(V_{i1} + \varepsilon_{i1} > V_{i0} + \varepsilon_{i0}) \\
+&= Pr(\varepsilon_{i0} - \varepsilon_{i1} < V_{i1} - V_{i0})
+\end{aligned}
+$$
+
+The chooser picks 1 when the unobserved advantage of 0 is smaller than the observed advantage of 1. The errors matter only through one number, their difference. Call the difference $\eta_i = \varepsilon_{i0} - \varepsilon_{i1}$ and the observed advantage $a = V_{i1} - V_{i0}$:
+
+$$
+Pr(y_i=1) = Pr(\eta_i < a) = F_\eta(a)
+$$
+
+That's the CDF of the error difference, evaluated at the observed advantage. So the whole derivation comes down to one question: if $\varepsilon_{i0}$ and $\varepsilon_{i1}$ are independent Gumbels, how is their difference distributed?
+
+It's logistic.[^gumbel-integral] @fig-gumbel-difference shows it by simulation. The left panel draws two independent Gumbels 100,000 times and takes the difference; the histogram of the differences is the standard logistic density. The right panel does what the model says choosers do: for each value of the observed advantage $a$, it gives 100,000 simulated choosers Gumbel errors on both alternatives, lets each pick the alternative with the higher utility, and records the share choosing 1. The shares sit on the logistic CDF.
+
+[^gumbel-integral]: The analytic version integrates over one of the two errors; @train2009 [sec. 3.10] works through it.
+
+```{r}
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| label: fig-gumbel-difference
+#| fig-cap: "Left: the difference between two independent Gumbel draws (histogram, 100,000 draws) and the standard logistic density (line). Right: the share of 100,000 simulated choosers who choose alternative 1 when both alternatives get Gumbel errors (points), and the logistic CDF (line), across the observed advantage of alternative 1."
+#| fig-alt: "Two panels. Left: a histogram of differences, symmetric around zero and ranging roughly from minus 8 to 8, with a peak near 0.25; the standard logistic density, drawn as a line, traces the top of the histogram everywhere. Right: an S-shaped logistic curve rising from about 0.02 at an observed advantage of minus 4, through 0.5 at zero, to about 0.98 at 4; the simulated shares, drawn as points, sit on the curve at every value."
+#| fig-width: 10
+#| fig-height: 4
+
+# Gumbel draws by inverting the CDF: if u is uniform, -log(-log(u)) is Gumbel
+rgumbel <- function(n) -log(-log(runif(n)))
+
+n_draws <- 1e5
+
+# left panel: differences between two independent Gumbels
+diffs <- tibble(d = rgumbel(n_draws) - rgumbel(n_draws))
+
+p_diff <- ggplot(diffs, aes(x = d)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 0.25,
+                 fill = bu_palegreen, color = "white") +
+  stat_function(fun = dlogis, color = bu_green, linewidth = 1) +
+  coord_cartesian(xlim = c(-8, 8)) +
+  labs(x = expression(epsilon[0] - epsilon[1]), y = "Density") +
+  theme_bu()
+
+# right panel: simulated choosers pick 1 when a + e1 > e0; share choosing 1
+# at each value of the observed advantage a
+binary_shares <- tibble(a = seq(-4, 4, by = 0.5)) %>%
+  mutate(share = map_dbl(a, ~ mean(.x + rgumbel(n_draws) > rgumbel(n_draws))))
+
+p_choice <- ggplot(binary_shares, aes(x = a, y = share)) +
+  stat_function(fun = plogis, color = bu_green, linewidth = 1) +
+  geom_point(color = bu_black, size = 2) +
+  labs(x = expression("Observed advantage of 1,  " * a == V[1] - V[0]),
+       y = "Share choosing 1") +
+  theme_bu()
+
+p_diff + p_choice
+```
+
+So $F_\eta$ is the logistic CDF, and
+
+$$
+Pr(y_i=1) = \frac{1}{1+e^{-a}} = \color{red}{\frac{e^{a}}{1+e^{a}}}
+$$
+
+with $a = V_{i1} - V_{i0} = x_i(\beta_1 - \beta_0)$. That's the binary logit. It's also the latent variable model from the binary slides: net utility is $y_i^* = U_{i1} - U_{i0} = a - \eta_i$, and the logistic error in that model is the difference between two Gumbel errors.
+
+Notice that only $\beta_1 - \beta_0$ appears: that's the identification problem again, arriving from a different direction. Utility has no natural zero, so only differences in utility can affect choices.
+
+### In the binary case, independence costs nothing
+
+Look back at where independence entered the derivation: the simulation drew the two Gumbels independently, and the difference of two *independent* Gumbels is logistic. Suppose instead that the two unobserved tastes are correlated. The choice still depends on the errors only through *one* number, their difference $\varepsilon_{i0} - \varepsilon_{i1}$. Correlation between them changes the variance of that difference, $\text{var}(\varepsilon_{i0} - \varepsilon_{i1}) = 2\sigma^2(1-\rho)$, and nothing else. For the probit this is exact: the difference of two correlated normals is normal for any correlation, so the probit still holds with a different scale. The same is true in the family of extreme value distributions that allow correlation — the difference is still logistic, only its scale changes [@train2009, ch. 4]. And we normalize the scale away in every binary model anyway (that's why the logit's error variance is fixed at $\pi^2/3$ and the probit's at 1).
+
+So in a binary model, the i.i.d. assumption is not something the data can contradict. Correlated or not, the model is the same logit, with coefficients scaled by a constant we can't separately estimate. **With three or more alternatives, that stops being true**: there are now several error differences, and how they are correlated with each other matters for the probabilities. That's where IIA comes from.
+
+## $J$ alternatives: the multinomial logit
+
+With more than two alternatives, $j$ has to beat every other alternative. Put differently, it has to beat the *best* of the others. That makes the $J$-alternative choice a two-alternative one: $j$ against the best of the rest. Write $M_{ij}$ for the highest utility among the alternatives other than $j$:
+
+$$
+Pr(y_i=j) = Pr(U_{ij} > M_{ij}), \qquad M_{ij} = \max_{k \neq j}\,(V_{ik} + \varepsilon_{ik})
+$$
+
+If the best of the rest had a Gumbel error of its own, we'd be back in the binary case. It does, and this is where i.i.d. does its work. The best of the others falls below some value $m$ only if every one of them does. Because the errors are **independent**, the probability that all of them do is the *product* of the individual probabilities; because they are **identically distributed**, each is the same Gumbel CDF $F$:
+
+$$
+\begin{aligned}
+Pr(M_{ij} < m) &= \color{red}{\prod_{k \neq j} F(m - V_{ik})} \\
+&= \prod_{k \neq j}\exp\left(-e^{-(m - V_{ik})}\right) \\
+&= \exp\left(-e^{-m}\sum_{k \neq j} e^{V_{ik}}\right) \\
+&= \exp\left(-e^{-(m - L_{ij})}\right), \qquad L_{ij} = \ln \sum_{k \neq j} e^{V_{ik}}
+\end{aligned}
+$$
+
+The second line writes out $F$. The third uses the fact that a product of exponentials is the exponential of the sum. The fourth uses $e^{-m}e^{L_{ij}} = e^{-(m-L_{ij})}$. The result is a Gumbel CDF, shifted to $L_{ij}$. So the best of the rest behaves like a single alternative, with systematic utility $L_{ij}$, the log of the summed exponentiated utilities of the others, and a Gumbel error. That error is built only from the other alternatives' errors, so it is independent of $\varepsilon_{ij}$. @fig-gumbel-max shows it by simulation.
+
+The red term is where i.i.d. does its work. If the errors were correlated, the probability that all the others fall short would not be a product of separate probabilities, the best of the rest would not be a Gumbel, and none of what follows would go through.
+
+```{r}
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| label: fig-gumbel-max
+#| fig-cap: "The best of three alternatives with systematic utilities 0, 0.5, and 1 and i.i.d. Gumbel errors (histogram, 100,000 draws), and a single Gumbel density shifted to the log of the summed exponentiated utilities, ln(e^0 + e^0.5 + e^1) = 1.68 (line). The dashed line marks 1.68."
+#| fig-alt: "A right-skewed histogram of the highest of three utilities, ranging from about minus 1 to 8 and peaking near 1.7 at a height of about 0.37. A Gumbel density curve with its peak at 1.68, marked by a dashed vertical line, traces the top of the histogram everywhere."
+#| fig-height: 4
+
+# three alternatives other than j, each with systematic utility plus a Gumbel error
+v_others <- c(0, 0.5, 1)
+best_of_rest <- tibble(m = pmax(v_others[1] + rgumbel(n_draws),
+                                v_others[2] + rgumbel(n_draws),
+                                v_others[3] + rgumbel(n_draws)))
+
+# a single Gumbel density shifted to L = log(sum(exp(v)))
+L_others <- log(sum(exp(v_others)))
+
+ggplot(best_of_rest, aes(x = m)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 0.2,
+                 fill = bu_palegreen, color = "white") +
+  stat_function(fun = function(m) gumbel_density(m - L_others), xlim = c(-1, 8),
+                color = bu_green, linewidth = 1) +
+  geom_vline(xintercept = L_others, linetype = "dashed", color = bu_grey) +
+  coord_cartesian(xlim = c(-1, 8)) +
+  labs(x = "Highest utility among the other alternatives", y = "Density") +
+  theme_bu()
+```
+
+Now it's the binary logit, with the best of the rest in place of alternative 0 and $a = V_{ij} - L_{ij}$:
+
+$$
+\begin{aligned}
+Pr(y_i=j) &= \frac{e^{V_{ij}-L_{ij}}}{1+e^{V_{ij}-L_{ij}}} \\
+&= \frac{e^{V_{ij}}}{e^{L_{ij}}+e^{V_{ij}}} \\
+&= \frac{e^{V_{ij}}}{\sum_{k \neq j} e^{V_{ik}} + e^{V_{ij}}} \\
+&= \color{red}{\frac{e^{V_{ij}}}{\sum\limits_{k=1}^{J} e^{V_{ik}}}}
+\end{aligned}
+$$
+
+The second line multiplies top and bottom by $e^{L_{ij}}$; the third uses $e^{L_{ij}} = \sum_{k \neq j} e^{V_{ik}}$. With $V_{ij} = x_i\beta_j$, that's the multinomial logit — the same expression we built earlier by exponentiating and dividing, now derived from utility maximization with i.i.d. extreme value errors. With $J = 2$, the best of the rest is the one other alternative, $L_{ij} = V_{i0}$, and it's the binary logit again. The log-sum $L_{ij}$ will come back next week.
+
+::: {.callout-note title="What the random utility model tells us"}
+- The logit is not just a convenient function. It is what utility maximization produces when the unobserved parts of utility are i.i.d. extreme value.
+- The assumption about $\varepsilon$ is a **model of unobserved tastes** — of everything about the choosers and the alternatives that we did not measure.
+- With two alternatives, the i.i.d. part of that assumption is harmless; the data can't contradict it.
+- With three or more, it is a real restriction, and the next thing to work out is what it restricts. That's IIA, below.
+:::
+
+
+# The likelihood
+
+With $J$ outcomes, the binary model's Bernoulli becomes the **categorical** distribution: one trial, $J$ possible outcomes, with probabilities that add to one. Let $d_{ij} = 1$ if chooser $i$ picked alternative $j$ and 0 otherwise. The log-likelihood is
+
+$$
+\ln \mathcal{L}(\beta \mid y, X) = \sum_{i=1}^{N} \sum_{j=1}^{J} d_{ij} \ln \pi_{ij}, \qquad \pi_{ij} = \frac{e^{x_i\beta_j}}{\sum_k e^{x_i\beta_k}}
+$$
+
+Each observation contributes the log of the probability of the alternative it chose; every other term is multiplied by zero. With $J = 2$, it's the binary logit log-likelihood from the [binary models slides](binarymodels26.html), $\sum_i \left[y_i\ln\Lambda_i + (1-y_i)\ln(1-\Lambda_i)\right]$. Like that one, it is globally concave, so it's easy to maximize.
+
+One thing is new. The model estimates $J-1$ sets of coefficients, and the estimates are correlated *across* alternatives, because probability given to one alternative has to come from the others. When we compute quantities of interest, we'll need the whole variance-covariance matrix, not each alternative's piece of it.
+
+
+# Estimation: US foreign policy choices
+
+## The data
+
+To illustrate, I'll use data from my work on foreign policy substitution — the idea that leaders choose among foreign policy tools rather than deciding whether to use each one separately [@clark2001; @clarkreed2005]. The data are monthly, for the United States, 1945–1994. Each month, the president takes one of four actions:
+
+```{r}
+#| label: data
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+fp <- read_dta(here("data", "nominaldata.dta")) %>%
+  zap_labels() %>%
+  mutate(choice = factor(dvgatt, levels = 0:3,
+                         labels = c("none", "MID", "GATT", "both")))
+
+# estimation sample: months with every covariate observed
+fpe <- fp %>%
+  drop_na(choice, unemp2, pressupp, pelect, approval)
+
+fp %>%
+  count(choice) %>%
+  mutate(percent = round(100 * n / sum(n), 1),
+         description = c("no action", "a militarized interstate dispute only",
+                         "a GATT trade dispute only", "both a MID and a GATT dispute")) %>%
+  select(choice, description, n, percent) %>%
+  kable(col.names = c("$y$", "action", "months", "percent")) %>%
+  kable_styling(full_width = FALSE)
+```
+
+The expectation is that support in Congress for the president's legislative agenda shapes foreign policy choice: stronger presidents have more latitude to choose costly policies, like military force, over cheaper ones. The covariates are presidential support in Congress (`pressupp`, ranging from 43 to 93 percent in these data), the unemployment rate (`unemp2`), presidential approval (`approval`), and whether it is a presidential election year (`pelect`). Each varies across months but not across the four alternatives: unemployment in a given month is the same number whether we're thinking about the president's choice of a dispute or of a trade complaint. That's the data structure the multinomial logit is built for. Support in Congress and unemployment are missing for the early years, so the estimation sample is the `r nrow(fpe)` months with every covariate observed, `r min(fpe$year)`–`r max(fpe$year)`. (The table above counts all 600 months.)
+
+Notice the fourth category. "Both" is not an alternative in the sense that the others are; it's the combination of two of them. That should make us wonder whether the unobserved reasons a president chooses "MID" and the unobserved reasons he chooses "both" are really independent of each other. If they aren't, IIA fails for these data. Next week we'll evaluate that formally, with a test of IIA and with a model built for a president who makes two decisions at once.
+
+## The estimates
+
+```{r}
+#| label: tbl-mnl
+#| tbl-cap: "Multinomial logit of US foreign policy choice, 1953–1993. The reference category is no action; each column compares one action to doing nothing."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+mnl1 <- multinom(choice ~ unemp2 + pressupp + pelect + approval,
+                 data = fpe, trace = FALSE, reltol = 1e-12)
+
+# number of coefficients per alternative
+k <- ncol(coef(mnl1))
+
+modelsummary(mnl1, shape = term ~ response,
+             statistic = "({std.error})",
+             coef_rename = c("(Intercept)" = "Constant", unemp2 = "Unemployment",
+                             pressupp = "Support in Congress", pelect = "Election year",
+                             approval = "Approval"),
+             gof_map = c("nobs", "logLik"),
+             output = "kableExtra")
+```
+
+With four outcomes, the model estimates three sets of coefficients, one for each action relative to the reference category, no action. Each column is read like a binary logit comparing that action to doing nothing. Support in Congress lowers the log odds of a GATT dispute relative to no action (−0.043, about 3.6 standard errors from zero), and has a small positive, imprecise coefficient for a MID relative to no action. Unemployment raises the log odds of a GATT dispute and of both actions, relative to no action.
+
+That last phrase — *relative to no action* — is doing all the work in every sentence of that paragraph, and it is easy to lose. We'll see shortly that it's the main way people go wrong with this model.
+
+## A multinomial logit is a set of binary logits
+
+Earlier I said the multinomial logit is a set of $J-1$ binary logits estimated together. Here's that claim in the data. Take only the months in which the president did nothing or started a MID, and fit an ordinary binary logit of MID against no action. Do the same for GATT against no action. Compare the coefficients to the multinomial logit's MID and GATT columns.
+
+```{r}
+#| label: tbl-binary-vs-mnl
+#| tbl-cap: "Binary logits on subsamples (only the months with no action or the named action) beside the corresponding multinomial logit coefficients."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+subsample_logit <- function(action) {
+  fpe %>%
+    filter(choice %in% c("none", action)) %>%
+    mutate(y = as.numeric(choice == action)) %>%
+    glm(y ~ unemp2 + pressupp + pelect + approval, data = ., family = binomial)
+}
+
+logit_mid  <- subsample_logit("MID")
+logit_gatt <- subsample_logit("GATT")
+
+tibble(variable = colnames(coef(mnl1)),
+       `MID: binary logit` = coef(logit_mid),
+       `MID: MNL` = coef(mnl1)["MID", ],
+       `GATT: binary logit` = coef(logit_gatt),
+       `GATT: MNL` = coef(mnl1)["GATT", ]) %>%
+  kable(digits = 3) %>%
+  kable_styling(full_width = FALSE)
+```
+
+They're close, but not identical. The binary logits throw away the months in which the president chose something else, so they use less information; the multinomial logit uses every month at once and constrains the probabilities to add to one. Separately estimated binary logits on subsamples are consistent estimates of the multinomial logit coefficients but less efficient [@begggray1984].
+
+But why should this work at all? Why should the odds of a MID versus doing nothing be the same whether or not GATT disputes are on the menu? Because the model *assumes* they are. The log odds of $j$ against the reference is $x_i\beta_j$, and no other alternative appears in it. That's IIA, already at work. If the unobserved reasons for choosing MID were correlated with the unobserved reasons for choosing "both," dropping the "both" months would change the MID-versus-none comparison, and the subsample logit and the multinomial logit would estimate different things. Comparing the two is, in fact, the logic of one of the tests for IIA we'll see next week.
+
+## The reference category
+
+The reference category is arbitrary, so change it. Here's the same model with MID as the reference.
+
+```{r}
+#| label: tbl-reference
+#| tbl-cap: "The same multinomial logit with two different reference categories."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+mnl_midref <- multinom(relevel(choice, ref = "MID") ~ unemp2 + pressupp + pelect + approval,
+                       data = fpe, trace = FALSE, reltol = 1e-12)
+
+modelsummary(list("Reference: none" = mnl1, "Reference: MID" = mnl_midref),
+             shape = term ~ model + response,
+             statistic = "({std.error})",
+             coef_omit = "Intercept",
+             gof_map = c("nobs", "logLik"),
+             output = "kableExtra")
+```
+
+```{r}
+#| label: ref-check
+#| echo: false
+
+max_prob_diff <- max(abs(predict(mnl1, type = "probs") -
+                         predict(mnl_midref, type = "probs")[, colnames(predict(mnl1, type = "probs"))]))
+```
+
+The coefficients change. The "none" column in the second model is the "MID" column in the first with its signs flipped and the same standard errors — the log odds of none against MID is minus the log odds of MID against none. The GATT and both columns are now comparisons to MID instead of to no action, so they change in size and in their standard errors. But the log-likelihood is identical, and the predicted probabilities are identical too: the largest difference in any month's predicted probability of any outcome between the two models is `r format(max_prob_diff, digits = 2)`, which is zero up to the convergence tolerance. Same model, different set of comparisons reported.
+
+That suggests the coefficients are the wrong place to look. They are.
+
+
+# Interpretation
+
+## Coefficients are not effects on probabilities
+
+In the binary logit, the sign of $\beta$ is the sign of the effect of $x$ on $Pr(y=1)$, so the coefficient at least tells you the direction. In the multinomial logit it doesn't, and here's why. Take the derivative of the probability of $j$ with respect to a covariate $x$:
+
+$$
+\begin{aligned}
+\frac{\partial \pi_{ij}}{\partial x_i} &= \frac{\partial}{\partial x_i}\left(\frac{e^{x_i\beta_j}}{\sum_k e^{x_i\beta_k}}\right) \\
+&= \frac{\beta_j e^{x_i\beta_j}\sum_k e^{x_i\beta_k} - e^{x_i\beta_j}\sum_k \beta_k e^{x_i\beta_k}}{\left(\sum_k e^{x_i\beta_k}\right)^2} \\
+&= \pi_{ij}\left(\beta_j - \sum_k \pi_{ik}\beta_k\right) \\
+&= \pi_{ij}\left(\beta_j - \bar\beta_i\right)
+\end{aligned}
+$$
+
+where $\bar\beta_i = \sum_k \pi_{ik}\beta_k$ is the probability-weighted average of the coefficients across all $J$ alternatives (including the reference, whose coefficient is zero). The effect of $x$ on the probability of $j$ depends on whether $\beta_j$ is bigger or smaller than that average, not on whether $\beta_j$ is positive. A positive $\beta_j$ can go with a falling probability of $j$, if other alternatives have larger coefficients and $x$ pulls probability toward them faster.
+
+**Check it against the binary logit.** With $J=2$ and $\beta_0 = 0$, $\bar\beta_i = \pi_{i1}\beta$, so the derivative is $\pi_{i1}(\beta - \pi_{i1}\beta) = \pi_{i1}(1-\pi_{i1})\beta$ — the familiar $\Lambda(1-\Lambda)\beta$, the probability of a one times the probability of a zero times $\beta$.
+
+@fig-sign-flip shows what the formula means with three alternatives. A is the reference ($\beta_A = 0$), B has $\beta_B = 1$, and C has $\beta_C = 2$. B's coefficient is positive everywhere, but B's probability rises only while $\beta_B$ is above the weighted average $\bar\beta$. Once C's probability is large enough to pull $\bar\beta$ above 1, further increases in $x$ move probability from B to C, and B's probability falls.
+
+```{r}
+#| label: fig-sign-flip
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "Probabilities of three alternatives as x changes, with coefficients 0 (A, the reference), 1 (B), and 2 (C). B's coefficient is positive, but B's probability rises and then falls. The dashed line marks where B's coefficient equals the probability-weighted average coefficient."
+#| fig-alt: "Three curves against x from minus 4 to 4. A's probability falls from nearly 1 to nearly 0. C's rises from nearly 0 to nearly 1. B's probability starts near 0, rises to a peak of about 0.33 at x equals 0, where a dashed vertical line is drawn, and falls back toward 0 as x increases further."
+#| fig-height: 4
+
+betas <- c(A = 0, B = 1, C = 2)
+
+sign_flip <- tibble(x = seq(-4, 4, length.out = 300)) %>%
+  mutate(A = exp(betas["A"] * x), B = exp(betas["B"] * x), C = exp(betas["C"] * x),
+         denom = A + B + C,
+         across(c(A, B, C), ~ .x / denom)) %>%
+  select(-denom) %>%
+  pivot_longer(-x, names_to = "alt", values_to = "p")
+
+ggplot(sign_flip, aes(x = x, y = p, color = alt, linetype = alt)) +
+  geom_vline(xintercept = 0, color = bu_grey, linetype = "22") +
+  geom_line(linewidth = 1) +
+  scale_color_bu() +
+  scale_linetype_bu() +
+  annotate("text", x = -3.2, y = 0.9, label = "A", color = bu_black) +
+  annotate("text", x = 1.6, y = 0.25, label = "B", color = bu_black) +
+  annotate("text", x = 3.2, y = 0.9, label = "C", color = bu_black) +
+  annotate("text", x = 0.15, y = 0.6, hjust = 0, size = 3.5, color = bu_black,
+           label = "beta[B] == bar(beta)", parse = TRUE) +
+  labs(x = "x", y = "Probability") +
+  theme_bu() +
+  theme(legend.position = "none")
+```
+
+@paolino2021 shows how often political scientists base inferences on the significance of multinomial logit coefficients, and how that goes wrong. A coefficient answers the question "does $x$ change the odds of $j$ relative to the reference category?" That's rarely the question we're asking. Usually we want to know whether $x$ changes the probability of $j$. The two can differ in sign, in size, and in statistical significance.
+
+## The foreign policy data, both ways
+
+Here are the coefficients beside the average marginal effects on each probability. The marginal effects come from `marginaleffects`; they're the formula above, evaluated at every month in the estimation sample and averaged.
+
+```{r}
+#| label: tbl-coef-vs-ame
+#| tbl-cap: "Coefficients (relative to no action) beside average marginal effects on the probability of each action. The z-statistics are in parentheses."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+ame <- avg_slopes(mnl1, type = "probs") %>%
+  as_tibble() %>%
+  filter(term %in% c("unemp2", "pressupp"))
+
+coefs <- tibble(group = rep(rownames(coef(mnl1)), times = 2),
+                term  = rep(c("unemp2", "pressupp"), each = 3),
+                coef  = c(coef(mnl1)[, "unemp2"], coef(mnl1)[, "pressupp"]),
+                coef_z = c(coef(mnl1)[, "unemp2"] / summary(mnl1)$standard.errors[, "unemp2"],
+                           coef(mnl1)[, "pressupp"] / summary(mnl1)$standard.errors[, "pressupp"]))
+
+ame %>%
+  select(group, term, estimate, statistic) %>%
+  left_join(coefs, by = c("group", "term")) %>%
+  mutate(group = factor(group, levels = c("none", "MID", "GATT", "both")),
+         term = recode(term, unemp2 = "Unemployment", pressupp = "Support in Congress"),
+         Coefficient = ifelse(is.na(coef), "(reference)",
+                              sprintf("%.3f (%.2f)", coef, coef_z)),
+         `Average marginal effect` = sprintf("%.4f (%.2f)", estimate, statistic)) %>%
+  arrange(term, group) %>%
+  select(Variable = term, Action = group, Coefficient, `Average marginal effect`) %>%
+  kable(align = "llrr") %>%
+  kable_styling(full_width = FALSE)
+```
+
+```{r}
+#| label: ame-numbers
+#| echo: false
+
+ame_n <- function(g, t, what = "estimate") {
+  ame %>% filter(group == g, term == t) %>% .[[what]]
+}
+```
+
+Two things in this table would be missed by anyone reading only the coefficients.
+
+- **Support in Congress and MIDs.** The coefficient for MID relative to no action is small and imprecise (z = `r round(coef(mnl1)["MID","pressupp"]/summary(mnl1)$standard.errors["MID","pressupp"], 2)`). Read alone, it says Congress doesn't affect military disputes. But the effect on the *probability* of a MID is positive and distinguishable from zero (z = `r round(ame_n("MID","pressupp","statistic"), 2)`). Support in Congress pulls probability away from GATT disputes much faster than it does from no action, and some of that probability lands on MIDs. That's the substitution argument, and the coefficient hides it.
+- **Unemployment and doing nothing.** The strongest effect of unemployment in the model is on the probability of doing nothing: higher unemployment makes inaction less likely (z = `r round(ame_n("none","unemp2","statistic"), 2)`). There is no coefficient for it at all, because "none" is the reference category. Meanwhile the MID coefficient is positive, but unemployment's effect on the probability of a MID is essentially zero (`r round(ame_n("MID","unemp2"), 4)`): the probability unemployment takes from inaction goes to GATT disputes and to both.
+
+So, as in every model this semester, interpretation is everything, and the coefficients are not the interpretation. Predicted probabilities and their differences are.
+
+## Predicted probabilities
+
+Predicted probabilities extend directly from the binary logit: build each alternative's linear predictor, exponentiate, divide by the sum. For uncertainty, I simulate. Draw 1,000 sets of coefficients from their estimated sampling distribution — a multivariate normal with mean $\hat\beta$ and variance $\widehat{V}$, the *whole* variance-covariance matrix across all three equations — compute the four probabilities for each draw, and take the 2.5th and 97.5th percentiles. Every simulated set of probabilities is a valid set of probabilities, so the intervals stay between zero and one without any transformation.
+
+Here, I vary support in Congress across its range and hold the other covariates at central values: unemployment and approval at their medians, and a non-election year.
+
+```{r}
+#| label: fig-pressupp
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "Predicted probability of each foreign policy action across presidential support in Congress, with 95% simulation intervals. Unemployment and approval are at their medians; the month is not in an election year. Tick marks along the bottom are the observed values; support in Congress is measured once a year, so each tick is a year's months."
+#| fig-alt: "Four curves against support in Congress from 43 to 93 percent. No action rises from about 0.49 to about 0.61, leveling off above 75. MID rises from about 0.16 to about 0.33. GATT falls from about 0.26 to about 0.04. Both falls from about 0.08 to about 0.02. Each curve has a shaded interval; the intervals for no action and MID are wide, roughly plus or minus 0.1. Tick marks along the horizontal axis show the observed values, one per year, spread across the whole range from 43 to 93 with a cluster near 75."
+#| fig-height: 4.5
+
+# reset the seed so these draws don't depend on the simulations earlier in the file
+set.seed(20261112)
+
+# coefficients as a vector in vcov's order (alternative by alternative)
+b_vec <- as.vector(t(coef(mnl1)))
+names(b_vec) <- colnames(vcov(mnl1))
+sims <- MASS::mvrnorm(1000, mu = b_vec, Sigma = vcov(mnl1))
+
+Xgrid <- cbind(1,
+               unemp2 = median(fpe$unemp2),
+               pressupp = seq(43, 93, length.out = 51),
+               pelect = 0,
+               approval = median(fpe$approval))
+
+# for each draw: reshape to k x (J-1), add the reference column, compute probabilities
+sim_probs <- map_dfr(1:nrow(sims), function(s) {
+  B <- cbind(0, matrix(sims[s, ], nrow = k))
+  V <- Xgrid %*% B
+  P <- exp(V) / rowSums(exp(V))
+  colnames(P) <- levels(fpe$choice)
+  as_tibble(P) %>% mutate(pressupp = Xgrid[, "pressupp"], draw = s)
+})
+
+pred_pressupp <- sim_probs %>%
+  pivot_longer(none:both, names_to = "action", values_to = "p") %>%
+  group_by(pressupp, action) %>%
+  summarise(med = median(p), lb = quantile(p, 0.025), ub = quantile(p, 0.975),
+            .groups = "drop") %>%
+  mutate(action = factor(action, levels = levels(fpe$choice)))
+
+# direct labels at the right end; GATT and both end close together, so pull them apart
+labels_left <- pred_pressupp %>%
+  filter(pressupp == 93) %>%
+  mutate(label_y = med + case_when(action == "GATT" ~ 0.012,
+                                   action == "both" ~ -0.012,
+                                   TRUE ~ 0))
+
+ggplot(pred_pressupp, aes(x = pressupp, y = med, group = action)) +
+  geom_rug(data = fpe, aes(x = pressupp), inherit.aes = FALSE, sides = "b",
+           color = bu_grey, alpha = 0.5) +
+  geom_ribbon(aes(ymin = lb, ymax = ub), fill = bu_greyfill, alpha = 0.3) +
+  geom_line(aes(color = action, linetype = action), linewidth = 1) +
+  geom_text(data = labels_left, aes(y = label_y, label = action), x = 94, hjust = 0,
+            color = bu_black, size = 3.5) +
+  scale_color_bu() +
+  scale_linetype_bu() +
+  coord_cartesian(xlim = c(43, 100)) +
+  labs(x = "Support in Congress (%)", y = "Predicted probability") +
+  theme_bu() +
+  theme(legend.position = "none")
+```
+
+As support in Congress rises, GATT disputes become much less likely and MIDs more likely. @fig-pressupp-stacked shows the same point predictions stacked, which makes something easy to miss in the separate curves: the four probabilities add to one in every month, so whatever one action gains, the others lose. That's true in any multinomial model, and it's the reason effects on probabilities have to be read together, not one at a time. It's also, foreshadowing a bit, why it matters a great deal *which* alternatives lose when one alternative gains.
+
+```{r}
+#| label: fig-pressupp-stacked
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "The predicted probabilities of the four actions across presidential support in Congress, stacked so they fill the space from 0 to 1. Point predictions; other covariates as above."
+#| fig-alt: "Four stacked bands against support in Congress from 43 to 93 percent, filling the area from 0 to 1. From the bottom: no action, the largest band, growing from about 0.49 to about 0.62; MID, widening from about 0.16 to about 0.33; GATT, thinning from about 0.26 to about 0.04; and both, a thin band at the top that shrinks from about 0.08 to about 0.02."
+#| fig-height: 4.5
+
+# point predictions at the MLE
+V_hat <- Xgrid %*% cbind(0, t(coef(mnl1)))
+P_hat <- exp(V_hat) / rowSums(exp(V_hat))
+colnames(P_hat) <- levels(fpe$choice)
+stacked <- as_tibble(P_hat) %>%
+  mutate(pressupp = Xgrid[, "pressupp"]) %>%
+  pivot_longer(-pressupp, names_to = "action", values_to = "p") %>%
+  mutate(action = factor(action, levels = rev(levels(fpe$choice))))
+
+ggplot(stacked, aes(x = pressupp, y = p, fill = action)) +
+  geom_area(color = "white", linewidth = 0.3) +
+  scale_fill_manual(values = c(none = bu_palegreen, MID = bu_lightgreen,
+                               GATT = bu_teal, both = bu_green),
+                    breaks = rev(levels(fpe$choice))) +
+  labs(x = "Support in Congress (%)", y = "Cumulative probability", fill = NULL) +
+  theme_bu()
+```
+
+::: {.callout-important}
+## Uncertainty about a prediction comes from the whole variance-covariance matrix
+
+The model gives us standard errors for the coefficients, not for predicted probabilities, and we can't build the second from the first. A predicted probability depends on every coefficient in every equation, and those coefficients are correlated, within equations and across them. So we have to carry the whole $\widehat V$ through to the probability, by simulation or by the delta method. Either works; leaving out the covariances doesn't. @tbl-vcov-check draws the coefficients twice, once from the full $\widehat V$ and once from its diagonal alone, and compares the intervals for the change in each probability as support in Congress moves from 43 to 93 percent.
+
+```{r}
+#| label: tbl-vcov-check
+#| tbl-cap: "Width of the 95% simulation interval for the change in each probability as support in Congress moves from 43 to 93 percent, with coefficients drawn from the full variance-covariance matrix and from its diagonal only."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+# reset the seed so these draws don't depend on the simulations earlier in the file
+set.seed(20261112)
+
+# draws that keep the coefficients' own variances and set every covariance to zero
+sims_diag <- MASS::mvrnorm(1000, mu = b_vec, Sigma = diag(diag(vcov(mnl1))))
+
+# the two ends of the support-in-Congress grid
+x_ends <- Xgrid[c(1, nrow(Xgrid)), ]
+
+# change in each probability from 43 to 93 percent support, one row per draw and action
+fd_ends <- function(draws) {
+  map_dfr(1:nrow(draws), function(s) {
+    B <- cbind(0, matrix(draws[s, ], nrow = k))
+    E <- exp(x_ends %*% B)
+    P <- E / rowSums(E)
+    tibble(action = levels(fpe$choice), diff = P[2, ] - P[1, ])
+  })
+}
+
+vcov_check <- bind_rows(full = fd_ends(sims), diagonal = fd_ends(sims_diag), .id = "vcov") %>%
+  group_by(action, vcov) %>%
+  summarise(width = quantile(diff, 0.975) - quantile(diff, 0.025), .groups = "drop") %>%
+  pivot_wider(names_from = vcov, values_from = width) %>%
+  mutate(action = factor(action, levels = levels(fpe$choice)),
+         ratio = diagonal / full) %>%
+  arrange(action) %>%
+  select(action, full, diagonal, ratio)
+
+# MID coefficient on support in Congress, in standard errors
+z_mid <- coef(mnl1)["MID", "pressupp"] / sqrt(vcov(mnl1)["MID:pressupp", "MID:pressupp"])
+
+vcov_check %>%
+  kable(digits = 2,
+        col.names = c("action", "full $\\widehat V$", "diagonal only", "ratio")) %>%
+  kable_styling(full_width = FALSE)
+```
+
+Leaving out the covariances makes the intervals `r sprintf("%.1f", min(vcov_check$ratio))` to `r sprintf("%.1f", max(vcov_check$ratio))` times as wide as they should be. And a coefficient's standard error doesn't tell us whether a probability moves. The MID coefficient on support in Congress is only `r sprintf("%.1f", z_mid)` standard errors from zero, but the probability of a MID rises by about `r sprintf("%.2f", P_hat[nrow(P_hat), "MID"] - P_hat[1, "MID"])` across the range, because the probability of a GATT dispute falls.
+:::
+
+Between the two methods, I use simulation because it is the simpler one to get right here. @paolino2021 recommends either, as long as the quantity is a probability or a difference in probabilities, and as long as the full variance-covariance matrix is used.
+
+As a check, `marginaleffects` gets the same predictions (with delta-method intervals) at the two ends of the range. Look at "both" at 93 percent support: the delta-method interval is symmetric around the prediction, so for a probability that small it runs below zero. The simulation interval can't.
+
+```{r}
+#| label: me-check
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+predictions(mnl1, type = "probs",
+            newdata = datagrid(pressupp = c(43, 93),
+                               unemp2 = median(fpe$unemp2),
+                               approval = median(fpe$approval),
+                               pelect = 0)) %>%
+  as_tibble() %>%
+  mutate(action = factor(group, levels = levels(fpe$choice))) %>%
+  select(action, pressupp, estimate, conf.low, conf.high) %>%
+  left_join(pred_pressupp %>%
+              filter(pressupp %in% c(43, 93)) %>%
+              rename(`simulated median` = med, `sim lb` = lb, `sim ub` = ub),
+            by = c("action", "pressupp")) %>%
+  kable(digits = 3) %>%
+  kable_styling(full_width = FALSE)
+```
+
+## First differences
+
+The quantity Paolino argues for is the difference in the probability of each outcome between two scenarios. Here, unemployment moves from its 10th to its 90th percentile in the estimation sample, everything else as above, with support in Congress at its median.
+
+```{r}
+#| label: fig-unemp-fd
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "Change in the probability of each action when unemployment moves from its 10th to its 90th percentile, with 95% simulation intervals. Other covariates at central values."
+#| fig-alt: "Four horizontal intervals, one per action, for unemployment moving from 3.8 to 7.8 percent. No action: about minus 0.17, interval from about minus 0.27 to minus 0.04. MID: about plus 0.02, interval from minus 0.10 to plus 0.12. GATT: about plus 0.06, interval from just below zero to 0.13. Both: about plus 0.08, interval from 0.04 to 0.14."
+#| fig-height: 3.5
+
+u_lo <- quantile(fpe$unemp2, 0.1)
+u_hi <- quantile(fpe$unemp2, 0.9)
+
+x_scen <- rbind(lo = c(1, u_lo, median(fpe$pressupp), 0, median(fpe$approval)),
+                hi = c(1, u_hi, median(fpe$pressupp), 0, median(fpe$approval)))
+
+fd <- map_dfr(1:nrow(sims), function(s) {
+  B <- cbind(0, matrix(sims[s, ], nrow = k))
+  V <- x_scen %*% B
+  P <- exp(V) / rowSums(exp(V))
+  tibble(action = levels(fpe$choice), diff = P["hi", ] - P["lo", ])
+}) %>%
+  group_by(action) %>%
+  summarise(med = median(diff), lb = quantile(diff, 0.025), ub = quantile(diff, 0.975)) %>%
+  mutate(action = factor(action, levels = rev(levels(fpe$choice))))
+
+ggplot(fd, aes(x = med, y = action)) +
+  geom_vline(xintercept = 0, color = bu_grey, linetype = "22") +
+  geom_pointrange(aes(xmin = lb, xmax = ub), color = bu_green) +
+  labs(x = paste0("Change in probability, unemployment ", round(u_lo, 1),
+                  "% to ", round(u_hi, 1), "%"), y = NULL) +
+  theme_bu()
+```
+
+This is the clearest statement of what unemployment does in this model: it makes doing nothing less likely, and the probability goes mostly to combined action and to trade disputes (the GATT interval just reaches zero), not to MIDs. None of the three coefficients for unemployment says that, and the largest of these effects has no coefficient at all.
+
+
+# The conditional logit
+
+## What the multinomial logit can't do
+
+Look at the structure of the data we've been using. Each row is a US-month: the action the president chose, and characteristics of the US in that month. The covariates vary across months (choosers) but not across alternatives. What if we have characteristics of the *alternatives* — that some foreign policy tools are riskier than others, or that a voter sees one candidate as close to her own views and another as far from them? How could those enter the model?
+
+The conditional logit [@mcfadden1974] answers that, and the answer is entirely about how the data are arranged. The likelihood is the one we already have.
+
+## Kinds of variables
+
+What matters about a variable is where it varies: across choosers, across alternatives, or both. That determines how it enters the model.
+
+| Variable | Example below | Varies across voters? | Varies across candidates? | How it enters the stacked data | Coefficients |
+|---|---|---|---|---|---|
+| characteristic of the chooser, $w_i$ | age, views on immigration | yes | no | interacted with the $J-1$ alternative dummies | $J-1$ |
+| attribute of the alternative that varies across choosers, $x_{ij}$ | ideological distance | yes | yes | as is | 1 |
+| attribute of the alternative that's the same for every chooser, $x_j$ | a candidate's age or total spending | no | yes | it can't: collinear with the alternative dummies | none |
+| alternative-specific constants | the `cruz` and `rubio` dummies | no | yes | $J-1$ dummies | $J-1$ |
+
+The example for the rest of this section has chooser characteristics and an attribute that varies across choosers. In late January 2016, a week before the Iowa caucuses, the ANES 2016 Pilot Study asked respondents which Republican candidate they preferred. It also asked them to place themselves, Donald Trump, Ted Cruz, and Marco Rubio on a seven-point liberal-conservative scale. I keep the Republicans, Republican leaners, and independents who preferred one of those three and placed themselves and all three candidates.
+
+```{r}
+#| label: primary-data
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+anes <- read_csv(here("data", "anes_pilot_2016.csv"), show_col_types = FALSE)
+
+# Republicans, Republican leaners, and independents (pid7 4-7) preferring Trump
+# (repcand 9), Cruz (4), or Rubio (8); 8 on the liberal-conservative scales is
+# "haven't thought much about this"
+primary <- anes %>%
+  filter(repcand %in% c(9, 4, 8), pid7 %in% 4:7) %>%
+  mutate(candidate = factor(repcand, levels = c(9, 4, 8),
+                            labels = c("Trump", "Cruz", "Rubio")),
+         across(c(lcself, lcdt, lctc, lcmr), ~ na_if(.x, 8)),
+         age = 2016 - birthyr,
+         female = as.numeric(gender == 2),
+         college = as.numeric(educ >= 5),
+         bornagain = as.numeric(pew_bornagain == 1),
+         immig = immig_numb) %>%
+  drop_na(lcself, lcdt, lctc, lcmr, age, female, college, bornagain, immig) %>%
+  mutate(voter = row_number())
+
+primary %>%
+  count(candidate) %>%
+  mutate(percent = round(100 * n / sum(n), 1)) %>%
+  kable(col.names = c("preferred candidate", "voters", "percent")) %>%
+  kable_styling(full_width = FALSE)
+```
+
+Some of the variables are characteristics of the voter: age, gender, a four-year college degree, whether she describes herself as born again, and what she wants done about immigration, from 1 (increase the number of immigrants a lot) to 7 (decrease it a lot). A born-again voter is born again whether we're thinking about her utility for Trump, Cruz, or Rubio. For these, one row per voter is enough, and that's the multinomial logit's data structure:
+
+```{r}
+#| label: primary-wide
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+primary %>%
+  select(voter, candidate, age, female, college, bornagain, immig, lcself, lcdt, lctc, lcmr) %>%
+  head(3) %>%
+  kable() %>%
+  kable_styling(full_width = FALSE)
+```
+
+The placements are different. Each voter places each candidate somewhere, so the **ideological distance** between the voter and the candidate, $|$self $-$ candidate$|$, varies across voters *and* across candidates. That's an attribute of the alternative as this voter sees it, and it can't fit in one row per voter as a single variable, because each voter has three values of it. So we give each voter one row per candidate:
+
+```{r}
+#| label: primary-long
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+primary_long <- primary %>%
+  crossing(alt = factor(c("Trump", "Cruz", "Rubio"), levels = c("Trump", "Cruz", "Rubio"))) %>%
+  mutate(chosen = as.numeric(alt == candidate),
+         placement = case_when(alt == "Trump" ~ lcdt,
+                               alt == "Cruz"  ~ lctc,
+                               alt == "Rubio" ~ lcmr),
+         distance = abs(lcself - placement),
+         cruz = as.numeric(alt == "Cruz"),
+         rubio = as.numeric(alt == "Rubio")) %>%
+  arrange(voter, alt)
+
+primary_long %>%
+  select(voter, alt, chosen, age, college, immig, lcself, placement, distance, cruz, rubio) %>%
+  head(9) %>%
+  kable() %>%
+  kable_styling(full_width = FALSE)
+```
+
+The `chosen` column is the $d_{ij}$ from the likelihood: one for the candidate the voter preferred, zero for the others. These are panel data — voters are the units, and each voter's candidates are the observations within the unit. The voter's characteristics repeat on all three of her rows; distance changes from row to row. `cruz` and `rubio` are dummies for the alternatives, with Trump as the reference. The stacked structure contains everything in the one-row-per-voter structure, plus information on the alternatives, in $J$ times as many rows.
+
+::: {.callout-important title="The multinomial logit is a special case of the conditional logit"}
+The two models have the same likelihood. The only difference is how the data are arranged.
+
+- **Multinomial logit:** $N$ rows, one per chooser, with $y$ recording which of the $J$ alternatives she chose. The software builds the $J-1$ equations for us, one per non-reference alternative.
+- **Conditional logit:** $J \times N$ rows, one per chooser per alternative (the reference alternative included), with `chosen` marking the one she picked. We build the $J-1$ equations ourselves, by interacting each chooser characteristic with the $J-1$ alternative dummies.
+
+Stack the data, include only chooser characteristics interacted with the dummies, and the conditional logit *is* the multinomial logit: the same estimates and the same log-likelihood, as we'll see below. What the stacked arrangement adds is room for variables that change across alternatives within a chooser, which one row per chooser can't hold. That's all the conditional logit adds.
+:::
+
+## The conditional logit probability
+
+With attributes of the alternatives, $x_{ij}$, systematic utility is $V_{ij} = x_{ij}\beta$, and the random utility derivation goes through exactly as before (it never cared what was in $V_{ij}$):
+
+$$
+Pr(y_i=j) = \frac{e^{x_{ij}\beta}}{\sum\limits_{k=1}^{J} e^{x_{ik}\beta}}
+$$
+
+Now there is a single $\beta$, not one per alternative: a point of ideological distance costs the same amount of utility whichever candidate it separates the voter from. That's what lets one coefficient describe a variable that changes across alternatives.
+
+**Why chooser characteristics need alternative-specific coefficients.** Add a chooser characteristic $w_i$ with a single coefficient $\gamma$:
+
+$$
+\begin{aligned}
+Pr(y_i=j) &= \frac{e^{x_{ij}\beta + w_i\gamma}}{\sum_k e^{x_{ik}\beta + w_i\gamma}} \\
+&= \frac{e^{w_i\gamma}\,e^{x_{ij}\beta}}{e^{w_i\gamma}\sum_k e^{x_{ik}\beta}} \\
+&= \frac{e^{x_{ij}\beta}}{\sum_k e^{x_{ik}\beta}}
+\end{aligned}
+$$
+
+It cancels, for the same reason the identification problem arose: utility has no natural zero, and anything that shifts every alternative's utility by the same amount can't affect the choice. Being born again raises a voter's utility for *some* candidates relative to others, so it needs a coefficient for each alternative (less one), $w_i\gamma_j$. In the stacked data, that means interacting $w_i$ with the dummies for the alternatives. Which is the multinomial logit:
+
+$$
+Pr(y_i=j) = \frac{e^{x_{ij}\beta + w_i\gamma_j}}{\sum_k e^{x_{ik}\beta + w_i\gamma_k}}
+$$
+
+With no attributes of the alternatives ($\beta$ absent), this is the multinomial logit exactly. With no characteristics of the choosers, it's the conditional logit exactly. The two models are one model.
+
+**Attributes that are the same for every chooser can't be estimated alongside the constants.** Suppose we wanted to know whether voters preferred younger candidates. A candidate's age is an attribute of the alternative, but it's the same for every voter: in January 2016, Trump was 69, Cruz 45, and Rubio 44. In the stacked data, candidate age takes one value per candidate, and so do the alternative-specific constants: the `cruz` and `rubio` dummies already say "Cruz is different from Trump, for every voter." With three alternatives there are two constants' worth of differences among the candidates, and the constants use both. Candidate age can't add a third.
+
+Interacting it with the candidate dummies doesn't help, and it's worth seeing why. A chooser characteristic needs the interaction because it varies across voters: `cruz` × voter age is the voter's age on Cruz's rows and zero on the others, a different number for every voter. But `cruz` × candidate age is 45 on every Cruz row and zero on the others. It's the `cruz` dummy multiplied by 45, collinear with the constant it was built from.
+
+```{r}
+#| label: candidate-age
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+# each candidate's age in January 2016, the same for every voter
+cand_age <- c(Trump = 69, Cruz = 45, Rubio = 44)
+primary_age <- primary_long %>%
+  mutate(cand_age = cand_age[as.character(alt)])
+
+cl_const   <- clogit(chosen ~ cruz + rubio + strata(voter), data = primary_age)
+cl_age     <- clogit(chosen ~ cruz + rubio + cand_age + strata(voter), data = primary_age)
+cl_age_int <- clogit(chosen ~ cruz + rubio + cruz:cand_age + rubio:cand_age + strata(voter),
+                     data = primary_age)
+
+# NA is a term clogit() dropped as collinear; a blank is a term not in the model
+show_coef <- function(fit, terms) {
+  b <- coef(fit)[terms]
+  ifelse(!terms %in% names(coef(fit)), "",
+         ifelse(is.na(b), "dropped", sprintf("%.3f", b)))
+}
+
+age_terms <- c("cruz", "rubio", "cand_age", "cruz:cand_age", "rubio:cand_age")
+
+tibble(term = c("Cruz constant", "Rubio constant", "candidate age",
+                "Cruz × candidate age", "Rubio × candidate age"),
+       `constants only` = show_coef(cl_const, age_terms),
+       `+ candidate age` = show_coef(cl_age, age_terms),
+       `+ candidate age × dummies` = show_coef(cl_age_int, age_terms)) %>%
+  kable(align = "lrrr") %>%
+  kable_styling(full_width = FALSE)
+```
+
+`clogit()` drops candidate age either way, and the constants are exactly what they were without it. So for an attribute of the alternatives to be estimable, it has to vary across choosers too, as ideological distance does, because each voter places each candidate in her own spot. Campaign spending is the same story: each candidate's total spending is one number per candidate and can't be estimated, but spending in each voter's media market would vary across voters and candidates, and would enter as is, with one coefficient. The other way out is to drop the constants and assume the attribute accounts for every systematic difference among the candidates, which is rarely believable.
+
+## Either dimension, or both
+
+The stacked data let us estimate three models, all with `clogit()`: voter characteristics only, distance only, or both. The `strata(voter)` term tells it which rows belong to the same choice: each voter is a stratum, and within each stratum exactly one row was chosen.
+
+```{r}
+#| label: tbl-primary
+#| tbl-cap: "Preference for Trump, Cruz, or Rubio among Republicans, Republican leaners, and independents, January 2016. Conditional logits on the stacked data; Trump is the reference for the voter characteristics. Standard errors in parentheses."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+# voter characteristics only: the multinomial logit
+cl_voter <- clogit(chosen ~ cruz + rubio +
+                     cruz:(age + female + college + bornagain + immig) +
+                     rubio:(age + female + college + bornagain + immig) +
+                     strata(voter),
+                   data = primary_long)
+
+# the attribute of the alternatives only
+cl_dist <- clogit(chosen ~ distance + strata(voter), data = primary_long)
+
+# both
+cl_both <- clogit(chosen ~ distance + cruz + rubio +
+                    cruz:(age + female + college + bornagain + immig) +
+                    rubio:(age + female + college + bornagain + immig) +
+                    strata(voter),
+                  data = primary_long)
+
+primary_labels <- c(distance = "Ideological distance",
+                    cruz = "Cruz: constant", "cruz:age" = "Cruz: age",
+                    "cruz:female" = "Cruz: female", "cruz:college" = "Cruz: college degree",
+                    "cruz:bornagain" = "Cruz: born again", "cruz:immig" = "Cruz: fewer immigrants",
+                    rubio = "Rubio: constant", "rubio:age" = "Rubio: age",
+                    "rubio:female" = "Rubio: female", "rubio:college" = "Rubio: college degree",
+                    "rubio:bornagain" = "Rubio: born again", "rubio:immig" = "Rubio: fewer immigrants")
+
+modelsummary(list("Voter characteristics" = cl_voter, "Distance" = cl_dist, "Both" = cl_both),
+             coef_map = primary_labels,
+             statistic = "({std.error})",
+             gof_map = NA,
+             add_rows = tibble(term = "Log-likelihood",
+                               `Voter characteristics` = sprintf("%.2f", cl_voter$loglik[2]),
+                               Distance = sprintf("%.2f", cl_dist$loglik[2]),
+                               Both = sprintf("%.2f", cl_both$loglik[2])),
+             output = "kableExtra")
+```
+
+```{r}
+#| label: primary-numbers
+#| echo: false
+
+b_voter <- coef(cl_voter)
+b_both  <- coef(cl_both)
+z_both  <- coef(cl_both) / sqrt(diag(vcov(cl_both)))
+```
+
+Read the three columns in order.
+
+- **Voter characteristics only** is the multinomial logit: two coefficients per characteristic, each comparing a candidate to Trump. Voters who want fewer immigrants are less likely to prefer Rubio or Cruz to Trump, and voters with a college degree are more likely to prefer Rubio to Trump. Age and gender don't distinguish the candidates' supporters.
+- **Distance only** is the conditional logit: one coefficient, `r sprintf("%.3f", coef(cl_dist)["distance"])`. Each point of distance between a voter and a candidate multiplies the odds she prefers that candidate by `r sprintf("%.2f", exp(coef(cl_dist)["distance"]))`, whichever candidate it is.
+- **Both** fits far better than either (compare the log-likelihoods). Distance matters more once the voter characteristics are in (`r sprintf("%.3f", b_both["distance"])`), and the immigration coefficients grow a little: Rubio's goes from `r sprintf("%.3f", b_voter["rubio:immig"])` to `r sprintf("%.3f", b_both["rubio:immig"])`. Being born again favors Cruz over Trump, but less once distance is in the model (`r sprintf("%.3f", b_voter["cruz:bornagain"])` without it, `r sprintf("%.3f", b_both["cruz:bornagain"])` with it): part of what looked like a religious effect is that born-again voters placed Cruz close to themselves. Leaving out a variable changes the other coefficients in a logit even when it's unrelated to them [@mood2010], so the three columns shouldn't be expected to agree.
+
+## One model, three routines
+
+The first column is the multinomial logit, fit to the stacked data. Fit it the usual way, with `multinom()` on one row per voter, and it's the same model. It's also a Poisson regression on the stacked data with a fixed effect for every voter.
+
+```{r}
+#| label: tbl-primary-equivalence
+#| tbl-cap: "The multinomial logit of candidate preference, three ways: multinom() on one row per voter, clogit() on the stacked data with the voter characteristics interacted with the candidate dummies, and a Poisson regression on the stacked data with a dummy for every voter."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+mnl_primary <- multinom(candidate ~ age + female + college + bornagain + immig,
+                        data = primary, trace = FALSE, reltol = 1e-12)
+
+pois_primary <- glm(chosen ~ cruz + rubio +
+                      cruz:(age + female + college + bornagain + immig) +
+                      rubio:(age + female + college + bornagain + immig) +
+                      factor(voter),
+                    family = poisson, data = primary_long)
+
+voter_terms <- names(coef(cl_voter))
+
+tibble(term = primary_labels[voter_terms],
+       multinom = map_dbl(voter_terms, function(nm) {
+         parts <- str_split(nm, ":")[[1]]
+         alt <- str_to_title(parts[1])
+         var <- if (length(parts) == 1) "(Intercept)" else parts[2]
+         coef(mnl_primary)[alt, var]
+       }),
+       clogit = coef(cl_voter),
+       `Poisson with voter effects` = coef(pois_primary)[voter_terms]) %>%
+  kable(digits = 4) %>%
+  kable_styling(full_width = FALSE)
+```
+
+Three routines, three data arrangements, one set of estimates, and identical log-likelihoods for the multinomial and conditional logits (`r sprintf("%.3f", as.numeric(logLik(mnl_primary)))` and `r sprintf("%.3f", cl_voter$loglik[2])`). The multinomial logit is the conditional logit with no attributes of the alternatives: the same model on $N$ rows instead of $J \times N$. Add distance, and only the stacked arrangement can hold it.
+
+The Poisson column is something we've seen before. In the [continuous-time hazards slides](haz-cont26.html#the-cox-model-is-a-poisson-with-a-dummy-for-every-failure-time), the Cox model turned out to be a Poisson regression with a dummy for every failure time. Here, the multinomial logit is a Poisson regression on the stacked data with a dummy for every chooser [@baker1994]. That's no coincidence. Look at the conditional logit probability: one row's $e^{x\beta}$ over the sum of $e^{x\beta}$ across the rows in its stratum. The Cox model's [partial likelihood](haz-cont26.html#the-partial-likelihood) is built from exactly that: the failing unit's $e^{x\beta}$ over the sum across the risk set. A choice among $J$ alternatives and a failure among the units at risk have the same likelihood, which is why `clogit()` lives in the `survival` package and is fit by calling `coxph()`.
+
+## Predicted probabilities
+
+Interpretation works the way it did for the multinomial logit: compute probabilities, not coefficients. Each voter's probability for each candidate is that candidate's $e^{x_{ij}\hat\beta}$ over the sum across the three. With voters who differ in so many ways — each has her own three distances — I use average predicted probabilities: set a variable to a value for every voter, compute every voter's probabilities, and average. For uncertainty, I simulate as before, drawing 1,000 sets of coefficients from their sampling distribution.
+
+@fig-primary-immig varies the voter characteristic with the largest effects, what she wants done about immigration, holding everything else at each voter's observed values.
+
+```{r}
+#| label: fig-primary-immig
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "Average predicted probability of preferring each candidate as the voter's preference on immigration moves from increasing it a lot to decreasing it a lot, from the model with both distance and voter characteristics, with 95% simulation intervals. Everything else is at each voter's observed values. Tick marks along the bottom are the voters' answers, jittered."
+#| fig-alt: "Three curves against what the voter wants done about immigration, from increase a lot (1) to decrease a lot (7). Trump's probability rises from about 0.34 to about 0.73. Rubio's falls from about 0.40 to about 0.04. Cruz's stays between about 0.23 and 0.28. The shaded 95 percent intervals are widest at increase a lot, roughly plus or minus 0.12. Tick marks along the horizontal axis show the voters' answers: few at increase a lot, most at keep the same or above."
+#| fig-height: 4.5
+
+# reset the seed so these draws don't depend on the simulations earlier in the file
+set.seed(20261112)
+
+both_rhs <- ~ distance + cruz + rubio +
+  cruz:(age + female + college + bornagain + immig) +
+  rubio:(age + female + college + bornagain + immig)
+
+# average probability of each candidate, for coefficients b and stacked data d
+# (rows ordered voter, then Trump, Cruz, Rubio)
+avg_probs <- function(b, d) {
+  X <- model.matrix(both_rhs, d)[, names(b)]
+  V <- matrix(X %*% b, ncol = 3, byrow = TRUE)
+  colMeans(exp(V) / rowSums(exp(V)))
+}
+
+sims_primary <- MASS::mvrnorm(1000, mu = coef(cl_both), Sigma = vcov(cl_both))
+
+immig_preds <- map_dfr(1:7, function(v) {
+  d <- primary_long %>% mutate(immig = v)
+  draws <- t(apply(sims_primary, 1, avg_probs, d = d))
+  tibble(immig = v, alt = c("Trump", "Cruz", "Rubio"),
+         p = avg_probs(coef(cl_both), d),
+         lb = apply(draws, 2, quantile, 0.025),
+         ub = apply(draws, 2, quantile, 0.975))
+}) %>%
+  mutate(alt = factor(alt, levels = c("Trump", "Cruz", "Rubio")))
+
+ggplot(immig_preds, aes(x = immig, y = p, group = alt)) +
+  geom_rug(data = primary, aes(x = immig, y = 0), inherit.aes = FALSE, sides = "b",
+           color = bu_grey, alpha = 0.5,
+           position = position_jitter(width = 0.15, height = 0, seed = 20261112)) +
+  geom_ribbon(aes(ymin = lb, ymax = ub), fill = bu_greyfill, alpha = 0.3) +
+  geom_line(aes(color = alt, linetype = alt), linewidth = 1) +
+  geom_text(data = filter(immig_preds, immig == 7), aes(label = alt), x = 7.15,
+            hjust = 0, color = bu_black, size = 3.5) +
+  scale_color_bu() +
+  scale_linetype_bu() +
+  scale_x_continuous(breaks = 1:7,
+                     labels = c("increase\na lot", "2", "3", "keep\nthe same", "5", "6",
+                                "decrease\na lot")) +
+  coord_cartesian(xlim = c(1, 7.7)) +
+  labs(x = "Number of immigrants should be...", y = "Average predicted probability") +
+  theme_bu() +
+  theme(legend.position = "none")
+```
+
+```{r}
+#| label: immig-numbers
+#| echo: false
+
+ip <- function(a, v) sprintf("%.2f", immig_preds$p[immig_preds$alt == a & immig_preds$immig == v])
+```
+
+Among voters who want immigration increased a lot, Rubio is the favorite (`r ip("Rubio", 1)`), with Trump at `r ip("Trump", 1)`. Among voters who want it decreased a lot, Trump's probability is `r ip("Trump", 7)` and Rubio's is `r ip("Rubio", 7)`. Cruz's probability barely moves: voters who want fewer immigrants leave Rubio for Trump, not for Cruz. The coefficients can't tell us that directly; the probabilities do.
+
+Distance gives us a question the multinomial logit couldn't ask: what if a candidate were seen differently? Suppose every voter saw Rubio one point closer to her own position (or at her position, if he was already within a point). Every voter's distance to Rubio changes; nothing else does.
+
+```{r}
+#| label: tbl-rubio-closer
+#| tbl-cap: "Average predicted probability of preferring each candidate as voters actually placed Rubio, and if every voter saw Rubio one point closer to herself, with 95% simulation intervals for the change. From the model with both distance and voter characteristics."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+rubio_closer <- primary_long %>%
+  mutate(distance = if_else(alt == "Rubio", pmax(distance - 1, 0), distance))
+
+change_draws <- t(apply(sims_primary, 1, function(b)
+  avg_probs(b, rubio_closer) - avg_probs(b, primary_long)))
+
+rubio_table <- tibble(candidate = c("Trump", "Cruz", "Rubio"),
+                      observed = avg_probs(coef(cl_both), primary_long),
+                      `Rubio one point closer` = avg_probs(coef(cl_both), rubio_closer)) %>%
+  mutate(change = `Rubio one point closer` - observed,
+         lb = apply(change_draws, 2, quantile, 0.025),
+         ub = apply(change_draws, 2, quantile, 0.975))
+
+rubio_table %>%
+  mutate(`95% interval` = sprintf("[%.2f, %.2f]", lb, ub)) %>%
+  select(-lb, -ub) %>%
+  kable(digits = 2) %>%
+  kable_styling(full_width = FALSE)
+```
+
+```{r}
+#| label: rubio-numbers
+#| echo: false
+
+rt <- function(c, col) sprintf("%.2f", rubio_table[[col]][rubio_table$candidate == c])
+```
+
+Rubio's average probability goes from `r rt("Rubio", "observed")` to `r rt("Rubio", "Rubio one point closer")`. The gain comes from Trump (`r rt("Trump", "change")`) and Cruz (`r rt("Cruz", "change")`) in proportion to their probabilities, voter by voter. That's IIA at work, and whether it's believable is the subject of the next section: a voter drawn to a closer Rubio might well be more likely to come from Cruz, the other first-term senator, than from Trump.
+
+```{r}
+#| label: primary-robust
+#| echo: false
+
+# the model with both kinds of variable, Republicans and leaners only (pid7 5-7)
+cl_both_rep <- clogit(chosen ~ distance + cruz + rubio +
+                        cruz:(age + female + college + bornagain + immig) +
+                        rubio:(age + female + college + bornagain + immig) +
+                        strata(voter),
+                      data = filter(primary_long, pid7 %in% 5:7))
+b_rep <- coef(cl_both_rep)
+```
+
+Two cautions about these data. First, the placements are the voters' own. Voters may place a candidate they like close to themselves, so distance partly reflects the preference it's supposed to explain. Second, there are `r nrow(primary)` voters and only `r sum(primary$candidate == "Rubio")` prefer Rubio, so the Rubio coefficients are imprecise. Restricted to the `r sum(primary$pid7 %in% 5:7)` Republicans and leaners, the distance coefficient is `r sprintf("%.3f", b_rep["distance"])`, a little larger than in the full sample, and Rubio's immigration and college coefficients are `r sprintf("%.3f", b_rep["rubio:immig"])` and `r sprintf("%.3f", b_rep["rubio:college"])`, about where they were. The born-again coefficient for Cruz falls to `r sprintf("%.3f", b_rep["cruz:bornagain"])`, so I wouldn't lean on it.
+
+
+# Independence of irrelevant alternatives
+
+## Where IIA comes from
+
+Take the ratio of the probabilities of any two alternatives, $j$ and $k$, in the multinomial logit:
+
+$$
+\begin{aligned}
+\frac{Pr(y_i=j)}{Pr(y_i=k)} &= \frac{e^{x_i\beta_j}\big/\sum_m e^{x_i\beta_m}}{e^{x_i\beta_k}\big/\sum_m e^{x_i\beta_m}} \\
+&= \frac{e^{x_i\beta_j}}{e^{x_i\beta_k}} \\
+&= e^{x_i(\beta_j - \beta_k)}
+\end{aligned}
+$$
+
+The denominators cancel, and with them every other alternative. The odds of $j$ against $k$ depend only on $j$ and $k$. Add an alternative to the menu or take one away, and the odds of $j$ against $k$ don't change. Every other alternative is *irrelevant* to the comparison between $j$ and $k$. That's the **independence of irrelevant alternatives**, and it holds in the conditional logit too, with $x_{ij}\beta$ and $x_{ik}\beta$ in place of $x_i\beta_j$ and $x_i\beta_k$.
+
+We've seen this property twice already. It's what made the subsample binary logits work: the odds of a MID against no action were the same whether or not the other two actions were in the data, because the model says they must be. It's also the structure behind proportional hazards: in the Cox model, the ratio of two units' hazards is $e^{(x_i - x_k)\beta}$, which depends on nothing but those two units — not on time, and not on who else is in the risk set — for the same reason. The shared denominator cancels.
+
+Where does it come from? Go back to the derivation and find the step that produced the cancelling denominator. It's the red product: the probability that every other alternative falls short is a product of identical CDFs, one per alternative. That product is what made the best of the rest a single Gumbel with systematic utility $\ln\sum_{k \neq j} e^{V_{ik}}$, and that log-sum is where the denominator came from. That step used both halves of i.i.d. **Independence** made it a product; **identical distribution** made every factor the same $F$. Take away either one and the probability no longer has the form $e^{V_{ij}}/\sum_k e^{V_{ik}}$, the denominator no longer cancels from the ratio, and the odds of $j$ against $k$ can depend on what else is on the menu.
+
+So IIA is not a separate assumption we make on top of the logit. It's the i.i.d. assumption about unobserved utility, seen from the side of the probabilities. **IIA in the choice probabilities and i.i.d. in the errors are the same assumption.** With two alternatives it costs nothing we can detect. With three or more, it restricts how choosers substitute among alternatives.
+
+## Red bus, blue bus
+
+The example in nearly every econometrics book. Commuters choose between a car and a red bus, and half take each:
+
+$$
+\frac{Pr(\text{car})}{Pr(\text{red bus})} = \frac{0.5}{0.5} = 1
+$$
+
+A blue bus company starts running the same route with the same buses; only the paint differs. Nobody who drove will switch to the bus because the bus is now blue. The blue bus will take riders from the red bus. Realistically, the shares become car 0.5, red bus 0.25, blue bus 0.25, and the ratio of car to red bus goes from 1 to 2.
+
+The logit can't produce that. IIA requires the car-to-red-bus ratio to stay at 1, so the model's prediction after the blue bus arrives is one third each: the blue bus draws equally, in proportion, from the car and the red bus. The model is wrong because the two buses share an unobserved attribute — being a bus — that commuters care about. In utility terms, $\varepsilon_{i,\text{red}}$ and $\varepsilon_{i,\text{blue}}$ are nearly perfectly correlated: a commuter who dislikes buses dislikes both. The errors are not independent, and the multinomial logit's prediction fails because it assumes they are.
+
+```{r}
+#| label: fig-redbus
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "Mode shares before the blue bus, what happens after it arrives, and what the logit predicts after it arrives."
+#| fig-alt: "Three panels of horizontal bars. Before the blue bus: car 0.50, red bus 0.50. After, in fact: car 0.50, red bus 0.25, blue bus 0.25. After, as the logit predicts: car, red bus, and blue bus each 0.33."
+#| fig-height: 3
+
+redbus <- tribble(
+  ~scenario,                ~mode,      ~share,
+  "Before the blue bus",    "car",      1/2,
+  "Before the blue bus",    "red bus",  1/2,
+  "After, in fact",         "car",      1/2,
+  "After, in fact",         "red bus",  1/4,
+  "After, in fact",         "blue bus", 1/4,
+  "After, logit predicts",  "car",      1/3,
+  "After, logit predicts",  "red bus",  1/3,
+  "After, logit predicts",  "blue bus", 1/3
+) %>%
+  mutate(scenario = factor(scenario, levels = unique(scenario)),
+         mode = factor(mode, levels = rev(c("car", "red bus", "blue bus"))))
+
+ggplot(redbus, aes(x = share, y = mode)) +
+  geom_col(fill = bu_green, width = 0.6) +
+  geom_text(aes(label = sprintf("%.2f", share)), hjust = -0.15, size = 3.5,
+            color = bu_black) +
+  facet_wrap(~ scenario) +
+  scale_x_continuous(limits = c(0, 0.65), breaks = c(0, 0.25, 0.5)) +
+  labs(x = "Share", y = NULL) +
+  theme_bu()
+```
+
+The general version: **when two alternatives are close substitutes for reasons the model doesn't measure, IIA fails.** And substitution is the question in a great many applications of these models — which party loses votes when a new one enters, which foreign policy tool a leader gives up when she chooses another. That's an uncomfortable combination.
+
+::: {.callout-note title="Two things called IIA"}
+You may have met "independence of irrelevant alternatives" in a formal theory course, as a consistency requirement on a chooser: if a diner picks chicken soup over vegetable, learning that the kitchen also has noodle soup shouldn't make him switch to vegetable. Anyone who ranks the alternatives (completely and transitively) and takes his favorite meets it automatically. (Arrow's IIA, from social choice, is a cousin: a condition on how a group's rankings are combined into one. It isn't the one here either.)
+
+The random utility model builds that rational choice assumption in. Every chooser ranks the alternatives and picks her favorite, so every chooser meets the formal-theory IIA. The multinomial logit's IIA, due to @luce1959, is about something else: the choice *probabilities*. And the probabilities aren't about any one chooser. They describe how a group of choosers who look the same to us, because they have the same $x$, split their choices. They aren't the same, of course. Each has her own $\varepsilon$, which stands for everything about her that we didn't measure.
+
+So the logit's IIA is an assumption about that group: that whatever we didn't measure about the choosers affects each alternative separately. In the bus example, every commuter ranks car, red bus, and blue bus and takes her favorite, and nobody's ranking of car against red bus changes when the blue bus arrives. But commuters differ in something we didn't measure, how they feel about buses, and that raises or lowers both buses at once. The blue bus draws its riders from the commuters who like buses, not from the drivers, and the ratio of car to red bus changes. Voters work the same way: a new candidate who draws mostly from one existing candidate's supporters changes the ratio of the two candidates' shares without a single voter changing her ranking of them.
+
+When the multinomial logit's IIA fails, then, the choosers aren't irrational. They differ in ways we didn't measure, and those differences affect several alternatives at once. That's what correlated errors are.
+:::
+
+## IIA failure is a specification problem
+
+If IIA is an assumption about the errors, then what's in the errors determines whether it holds. And what's in the errors is whatever we left out of the model. That makes IIA failure a specification problem, of a kind we've seen before: in the count models, the negative binomial's $\alpha$ measured heterogeneity the model didn't account for, and the habit was to treat $\alpha > 0$ as a reason to look for the variables that would explain it. The same habit applies here.
+
+To see it, we need to know where choosers would go if an alternative disappeared, and real data can't tell us that. So I'll simulate an election where I know the answer.
+
+There are 20,000 voters and four parties on a left-right scale: Left, Center, Right, and Far Right. Voters prefer parties close to them on that scale. They also differ in one more way, $w_i$ — think of it as anti-immigrant sentiment — that raises a voter's utility for *both* parties of the right. Everything else about utility is i.i.d. Gumbel, so the multinomial logit's assumptions are true, as long as the model includes both ideology and $w_i$.[^sim-utility]
+
+[^sim-utility]: Utility is $U_{ij} = \alpha_j - (\theta_i - p_j)^2 + \delta\, w_i \cdot \mathbb{1}[j \in \{\text{Right}, \text{Far Right}\}] + \varepsilon_{ij}$, where $\theta_i$ is the voter's position (standard normal), $p_j$ is the party's (−1, 0, 1, and 1.6), $\alpha_j$ is a party constant, and $w_i$ is standard normal. I set $\delta$ so that if $w_i$ is left out of the model, the Right's and Far Right's errors are correlated at 0.9.
+
+Now take the Far Right off the ballot. Where do its voters go? Because I simulated the election, I know every voter's utility for every party, so I know the truth. I compare it to the predictions of two conditional logits, both with ideological distance:
+
+- one that includes $w_i$ (interacted with the party dummies), and
+- one that leaves $w_i$ out. Then $w_i$ ends up in the error terms of both the Right and the Far Right, the same unmeasured piece of utility in each, which makes their errors correlated.
+
+Each model's prediction follows IIA: a Far Right voter's probability is spread over the remaining parties in proportion to the probabilities the model gives her for them.
+
+```{r}
+#| label: sim-election-setup
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+# reset the seed so the simulated electorate doesn't depend on the simulations
+# earlier in the file
+set.seed(20261112)
+
+parties   <- c("Left", "Center", "Right", "FarRight")
+positions <- c(Left = -1, Center = 0, Right = 1, FarRight = 1.6)
+consts    <- c(Left = 0, Center = 0.3, Right = 0, FarRight = -0.4)
+
+# delta that makes the Right's and Far Right's errors correlate at 0.9 when w
+# is left out: the correlation is delta^2 / (delta^2 + pi^2/6)
+delta <- sqrt(0.9 / 0.1 * pi^2 / 6)
+
+# one row per voter per party: ideal point, the characteristic w, squared
+# distance to each party, and a Gumbel error for each voter-party pair
+make_electorate <- function(n = 20000) {
+  tibble(voter = 1:n, theta = rnorm(n), w = rnorm(n)) %>%
+    crossing(party = factor(parties, levels = parties)) %>%
+    mutate(dist = (theta - positions[as.character(party)])^2,
+           rightbloc = as.numeric(party %in% c("Right", "FarRight")),
+           eps = rgumbel(n()),
+           pC = as.numeric(party == "Center"),
+           pR = as.numeric(party == "Right"),
+           pF = as.numeric(party == "FarRight"))
+}
+
+# the party each voter chooses, and the party she would choose if the Far Right
+# were not on the ballot
+elec <- make_electorate() %>%
+  mutate(U = consts[as.character(party)] - dist + delta * w * rightbloc + eps) %>%
+  group_by(voter) %>%
+  mutate(chosen = as.numeric(U == max(U)),
+         chosen_without_fr = as.numeric(party != "FarRight" &
+                                        U == max(U[party != "FarRight"]))) %>%
+  ungroup()
+
+fit_w  <- clogit(chosen ~ pC + pR + pF + dist + w:pC + w:pR + w:pF + strata(voter), data = elec)
+fit_nw <- clogit(chosen ~ pC + pR + pF + dist + strata(voter), data = elec)
+
+# where Far Right voters are predicted to go if the Far Right is removed: each
+# voter's probabilities for the remaining parties, rescaled to sum to one,
+# averaged across Far Right voters
+predicted_destinations <- function(fit) {
+  rhs <- delete.response(terms(update(formula(fit), . ~ . - strata(voter))))
+  X <- model.matrix(rhs, data = elec)[, -1, drop = FALSE]
+  elec %>%
+    mutate(xb = as.vector(X %*% coef(fit))) %>%
+    group_by(voter) %>%
+    mutate(p = exp(xb) / sum(exp(xb)),
+           voted_fr = any(chosen == 1 & party == "FarRight"),
+           p_without_fr = p / (1 - p[party == "FarRight"])) %>%
+    ungroup() %>%
+    filter(voted_fr, party != "FarRight") %>%
+    group_by(party) %>%
+    summarise(share = mean(p_without_fr))
+}
+```
+
+```{r}
+#| label: fig-iia-destinations
+#| dependson: "sim-election-setup"
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+#| fig-cap: "If the Far Right were removed from the ballot, where would its voters go? The truth in the simulated electorate, and the predictions of two conditional logits: one that includes the characteristic the two right-wing parties' voters share, and one that leaves it in the errors."
+#| fig-alt: "Three panels of horizontal bars for Left, Center, and Right. In the truth, 83 percent of Far Right voters go to the Right, 15 percent to the Center, and 2 percent to the Left; the model with w predicts nearly the same, 82, 16, and 2 percent. The model without w sends 61 percent to the Right, 31 percent to the Center, and 7 percent to the Left."
+#| fig-height: 3
+
+fr_voters <- elec %>% filter(chosen == 1, party == "FarRight") %>% pull(voter)
+
+destinations <- bind_rows(
+  elec %>%
+    filter(voter %in% fr_voters, chosen_without_fr == 1) %>%
+    count(party) %>%
+    mutate(share = n / sum(n), series = "True") %>%
+    select(party, share, series),
+  predicted_destinations(fit_w) %>% mutate(series = "Model with w"),
+  predicted_destinations(fit_nw) %>% mutate(series = "Model without w")
+) %>%
+  filter(party != "FarRight") %>%
+  mutate(series = factor(series, levels = c("True", "Model with w", "Model without w")),
+         party = factor(party, levels = rev(c("Left", "Center", "Right"))))
+
+ggplot(destinations, aes(x = share, y = party)) +
+  geom_col(fill = bu_green, width = 0.6) +
+  geom_text(aes(label = sprintf("%.2f", share)), hjust = -0.15, size = 3.5,
+            color = bu_black) +
+  facet_wrap(~ series) +
+  scale_x_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1)) +
+  labs(x = "Share of Far Right voters", y = NULL) +
+  theme_bu()
+```
+
+```{r}
+#| label: iia-numbers
+#| echo: false
+
+to_right <- function(s) sprintf("%.2f", destinations$share[destinations$series == s &
+                                                             destinations$party == "Right"])
+```
+
+**The model with $w_i$ gets it right.** It imposes IIA too — every conditional logit does — and it predicts that `r to_right("Model with w")` of Far Right voters go to the Right; the truth is `r to_right("True")`. Far Right voters are close to the Right in ideology and share $w_i$ with Right voters, and the model measures both, so what's left in the errors really is unrelated across parties. **Similarity the model measures doesn't violate IIA.**
+
+**The model without $w_i$ gets it wrong.** It sends `r to_right("Model without w")` to the Right and spreads the rest over the Center and the Left in proportion to their predicted probabilities, as IIA requires. What Far Right voters share with Right voters is now in the errors, where the model can't see it. That's the red bus in a political setting. And the damage isn't confined to substitution: the distance coefficient, whose true value is −1, is `r sprintf("%.2f", coef(fit_nw)["dist"])` in this model and `r sprintf("%.2f", coef(fit_w)["dist"])` in the one with $w_i$. Leaving $w_i$ out changes the variance of the errors, and in a logit that changes the other coefficients too [@mood2010].
+
+Putting these together: the unobserved part of utility is correlated across alternatives when something that affects choosers' utility for several alternatives in the same way is left out of the model. Measure it and put it in, and the errors that remain may well be close enough to i.i.d. for the multinomial logit to be the right model. Leave it out, and IIA fails, the substitution patterns are wrong, and the coefficients are biased. **The i.i.d. problem is a specification problem.**
+
+## What's next
+
+Next week takes this up directly: how to assess whether IIA holds (the subsample comparison above is the core of one test), how much to worry about it — the answer in the literature ranges from "a lot" to "rarely" — and what to estimate instead when it fails, including models that let the unobserved parts of utility be correlated, like the nested logit and the multivariate probit. The foreign policy data will come back, with the question of whether "both" is really a fourth, independent alternative.
+
+
+# Take away points
+
+1. **The multinomial logit is the binary logit with more alternatives.** Each alternative gets its own coefficients, one set is fixed at zero, and the coefficients compare each alternative to that reference. With $J = 2$ every expression this week reduces to the binary logit: the probability, the log-likelihood, the marginal effect.
+2. **The random utility model derives the logit** from choosers who maximize utility, when the unobserved part of utility is i.i.d. type I extreme value. The error distribution is a model of unobserved tastes.
+3. **Interpretation has to be predicted probabilities.** Coefficients are log odds against the reference category; their signs and significance can differ from the effects of $x$ on the probability of each outcome, and the reference category itself gets no coefficient. Compute probabilities and differences in probabilities, using the full variance-covariance matrix.
+4. **The multinomial logit is a special case of the conditional logit.** Same likelihood; the only difference is the data, $N$ rows against $J \times N$. In the stacked data, attributes that vary across choosers and alternatives, like ideological distance, enter with one coefficient each; chooser characteristics enter interacted with the $J-1$ alternative dummies; attributes that are the same for every chooser can't be separated from the alternative-specific constants. Both are a Poisson regression with a fixed effect for every chooser, and both share the Cox model's partial likelihood.
+5. **IIA is the i.i.d. assumption seen in the probabilities.** The odds of any two alternatives don't depend on the rest of the menu, because the errors are independent and identical. With two alternatives this is harmless; with three or more, it restricts how choosers substitute.
+6. **IIA failure is a specification problem.** Errors are correlated across alternatives when something that affects utility for several alternatives is left out of the model. Similarity the model measures doesn't violate IIA; similarity it leaves in the errors does.
+
+# References
