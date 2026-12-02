@@ -905,7 +905,8 @@ What matters about a variable is where it varies: across choosers, across altern
 The example for the rest of this section has chooser characteristics and an attribute that varies across choosers. In late January 2016, a week before the Iowa caucuses, the ANES 2016 Pilot Study asked respondents which Republican candidate they preferred. It also asked them to place themselves, Donald Trump, Ted Cruz, and Marco Rubio on a seven-point liberal-conservative scale. I keep the Republicans, Republican leaners, and independents who preferred one of those three and placed themselves and all three candidates.
 
 ```{r}
-#| label: primary-data
+#| label: tbl-primary-counts
+#| tbl-cap: "Preferred Republican candidate, January 2016, among the Republicans, Republican leaners, and independents who preferred Trump, Cruz, or Rubio and placed themselves and all three candidates on the liberal-conservative scale. ANES 2016 Pilot Study."
 #| echo: true
 #| code-fold: true
 #| code-summary: "code"
@@ -935,10 +936,44 @@ primary %>%
   kable_styling(full_width = FALSE)
 ```
 
-Some of the variables are characteristics of the voter: age, gender, a four-year college degree, whether she describes herself as born again, and what she wants done about immigration, from 1 (increase the number of immigrants a lot) to 7 (decrease it a lot). A born-again voter is born again whether we're thinking about her utility for Trump, Cruz, or Rubio. For these, one row per voter is enough, and that's the multinomial logit's data structure:
+@tbl-primary-vars lists the variables. The name in the first column is the name in the code; the second column is the ANES variable it comes from.
 
 ```{r}
-#| label: primary-wide
+#| label: tbl-primary-vars
+#| tbl-cap: "The variables in the primary example. The last column describes the voters in @tbl-primary-counts."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+# mean and range for scales, percent for dummies
+describe_scale <- function(x) sprintf("mean %.1f, range %g to %g", mean(x), min(x), max(x))
+describe_dummy <- function(x) sprintf("%.0f%% coded 1", 100 * mean(x))
+
+tribble(
+  ~variable,   ~source,          ~measures,                                                                                   ~summary,
+  "candidate", "repcand",        "the Republican candidate the voter preferred: Trump, Cruz, or Rubio",                       "see the table above",
+  "age",       "birthyr",        "age in years, 2016 minus year of birth",                                                    describe_scale(primary$age),
+  "female",    "gender",         "1 if female, 0 if male",                                                                    describe_dummy(primary$female),
+  "college",   "educ",           "1 if a four-year college degree or more, 0 otherwise",                                      describe_dummy(primary$college),
+  "bornagain", "pew_bornagain",  "1 if she describes herself as a born-again or evangelical Christian, 0 otherwise",          describe_dummy(primary$bornagain),
+  "immig",     "immig_numb",     "the number of immigrants allowed to come to the US should be... 1 = increased a lot, 4 = kept the same, 7 = decreased a lot", describe_scale(primary$immig),
+  "lcself",    "lcself",         "the voter's own position: 1 = extremely liberal, 7 = extremely conservative",               describe_scale(primary$lcself),
+  "lcdt",      "lcdt",           "where the voter places Trump, same scale",                                                  describe_scale(primary$lcdt),
+  "lctc",      "lctc",           "where the voter places Cruz, same scale",                                                   describe_scale(primary$lctc),
+  "lcmr",      "lcmr",           "where the voter places Rubio, same scale",                                                  describe_scale(primary$lcmr)
+) %>%
+  kable(col.names = c("variable", "ANES variable", "what it measures", "in these data")) %>%
+  kable_styling(full_width = FALSE) %>%
+  pack_rows("Choice", 1, 1) %>%
+  pack_rows("Characteristics of the voter", 2, 6) %>%
+  pack_rows("Liberal-conservative placements", 7, 10)
+```
+
+Some of the variables are characteristics of the voter: age, gender, a four-year college degree, whether she describes herself as born again, and what she wants done about immigration. A born-again voter is born again whether we're thinking about her utility for Trump, Cruz, or Rubio. The voter's own liberal-conservative position is the same kind of variable: it's one number, whichever candidate we're thinking about. For these, one row per voter is enough, and that's the multinomial logit's data structure. @tbl-primary-wide shows the first three voters arranged that way.
+
+```{r}
+#| label: tbl-primary-wide
+#| tbl-cap: "The first three voters, one row per voter: the multinomial logit's arrangement. The last four columns are positions on the liberal-conservative scale, 1 (extremely liberal) to 7 (extremely conservative): the voter's own, and where she places each candidate."
 #| echo: true
 #| code-fold: true
 #| code-summary: "code"
@@ -946,14 +981,20 @@ Some of the variables are characteristics of the voter: age, gender, a four-year
 primary %>%
   select(voter, candidate, age, female, college, bornagain, immig, lcself, lcdt, lctc, lcmr) %>%
   head(3) %>%
-  kable() %>%
-  kable_styling(full_width = FALSE)
+  kable(col.names = c("voter", "preferred", "age", "female", "college", "born again",
+                      "immigration", "self", "Trump", "Cruz", "Rubio")) %>%
+  kable_styling(full_width = FALSE) %>%
+  add_header_above(c(" " = 2, "characteristics of the voter" = 5,
+                     "liberal-conservative placements" = 4))
 ```
 
-The placements are different. Each voter places each candidate somewhere, so the **ideological distance** between the voter and the candidate, $|$self $-$ candidate$|$, varies across voters *and* across candidates. That's an attribute of the alternative as this voter sees it, and it can't fit in one row per voter as a single variable, because each voter has three values of it. So we give each voter one row per candidate:
+Read the first row: voter 1 is a 53-year-old man with a college degree who prefers Trump, wants the number of immigrants decreased (6), and places himself at 6 on the liberal-conservative scale. He places Trump at 4, Cruz at 7, and Rubio at 5.
+
+The placements of the candidates are different from the other variables. Each voter places each candidate somewhere, so the **ideological distance** between the voter and the candidate, $|$self $-$ candidate$|$, varies across voters *and* across candidates. Voter 1 is 2 points from Trump, 1 from Cruz, and 1 from Rubio. That's an attribute of the alternative as this voter sees it, and it can't fit in one row per voter as a single variable, because each voter has three values of it. So we give each voter one row per candidate, as in @tbl-primary-long.
 
 ```{r}
-#| label: primary-long
+#| label: tbl-primary-long
+#| tbl-cap: "The same three voters stacked, one row per voter per candidate: the conditional logit's arrangement. Each voter's characteristics repeat on her three rows; the candidate's placement and its distance from the voter change from row to row. A rule separates the voters."
 #| echo: true
 #| code-fold: true
 #| code-summary: "code"
@@ -972,11 +1013,23 @@ primary_long <- primary %>%
 primary_long %>%
   select(voter, alt, chosen, age, college, immig, lcself, placement, distance, cruz, rubio) %>%
   head(9) %>%
-  kable() %>%
-  kable_styling(full_width = FALSE)
+  kable(col.names = c("voter", "candidate", "chosen", "age", "college", "immigration", "self",
+                      "placement", "distance", "cruz", "rubio")) %>%
+  kable_styling(full_width = FALSE) %>%
+  add_header_above(c(" " = 3, "characteristics of the voter (repeat)" = 4,
+                     "attributes of the candidate (change)" = 2, "candidate dummies" = 2)) %>%
+  row_spec(c(3, 6), extra_css = "border-bottom: 2px solid #767676;")
 ```
 
-The `chosen` column is the $d_{ij}$ from the likelihood: one for the candidate the voter preferred, zero for the others. These are panel data — voters are the units, and each voter's candidates are the observations within the unit. The voter's characteristics repeat on all three of her rows; distance changes from row to row. `cruz` and `rubio` are dummies for the alternatives, with Trump as the reference. The stacked structure contains everything in the one-row-per-voter structure, plus information on the alternatives, in $J$ times as many rows.
+The new columns, all built from the variables in @tbl-primary-vars:
+
+- **candidate** is the alternative this row is about. Every voter has a Trump row, a Cruz row, and a Rubio row, whichever one she preferred.
+- **chosen** is 1 on the row for the candidate she preferred and 0 on the other two. It's the $d_{ij}$ from the likelihood, and it's the dependent variable. Voter 1 preferred Trump, so her Trump row has a 1.
+- **placement** is where the voter put this row's candidate: `lcdt` on the Trump row, `lctc` on the Cruz row, `lcmr` on the Rubio row.
+- **distance** is $|$self $-$ placement$|$, from 0 (the voter puts the candidate at her own position) to 6.
+- **cruz** and **rubio** are dummies for the alternatives, with Trump as the reference. They're the alternative-specific constants, and they're what the voter characteristics get interacted with.
+
+These are panel data — voters are the units, and each voter's candidates are the observations within the unit. The voter's characteristics repeat on all three of her rows; placement and distance change from row to row. The stacked structure contains everything in the one-row-per-voter structure, plus information on the alternatives, in $J$ times as many rows.
 
 ::: {.callout-important title="The multinomial logit is a special case of the conditional logit"}
 The two models have the same likelihood. The only difference is how the data are arranged.
@@ -1020,7 +1073,8 @@ With no attributes of the alternatives ($\beta$ absent), this is the multinomial
 Interacting it with the candidate dummies doesn't help, and it's worth seeing why. A chooser characteristic needs the interaction because it varies across voters: `cruz` × voter age is the voter's age on Cruz's rows and zero on the others, a different number for every voter. But `cruz` × candidate age is 45 on every Cruz row and zero on the others. It's the `cruz` dummy multiplied by 45, collinear with the constant it was built from.
 
 ```{r}
-#| label: candidate-age
+#| label: tbl-candidate-age
+#| tbl-cap: "Conditional logit coefficients with the candidate constants only, with candidate age added, and with candidate age interacted with the candidate dummies. \"dropped\" marks a term clogit() dropped as collinear; a blank is a term not in that model."
 #| echo: true
 #| code-fold: true
 #| code-summary: "code"
@@ -1053,7 +1107,7 @@ tibble(term = c("Cruz constant", "Rubio constant", "candidate age",
   kable_styling(full_width = FALSE)
 ```
 
-`clogit()` drops candidate age either way, and the constants are exactly what they were without it. So for an attribute of the alternatives to be estimable, it has to vary across choosers too, as ideological distance does, because each voter places each candidate in her own spot. Campaign spending is the same story: each candidate's total spending is one number per candidate and can't be estimated, but spending in each voter's media market would vary across voters and candidates, and would enter as is, with one coefficient. The other way out is to drop the constants and assume the attribute accounts for every systematic difference among the candidates, which is rarely believable.
+As @tbl-candidate-age shows, `clogit()` drops candidate age either way, and the constants are exactly what they were without it. So for an attribute of the alternatives to be estimable, it has to vary across choosers too, as ideological distance does, because each voter places each candidate in her own spot. Campaign spending is the same story: each candidate's total spending is one number per candidate and can't be estimated, but spending in each voter's media market would vary across voters and candidates, and would enter as is, with one coefficient. The other way out is to drop the constants and assume the attribute accounts for every systematic difference among the candidates, which is rarely believable.
 
 ## Either dimension, or both
 
@@ -1262,7 +1316,7 @@ rubio_table %>%
 rt <- function(c, col) sprintf("%.2f", rubio_table[[col]][rubio_table$candidate == c])
 ```
 
-Rubio's average probability goes from `r rt("Rubio", "observed")` to `r rt("Rubio", "Rubio one point closer")`. The gain comes from Trump (`r rt("Trump", "change")`) and Cruz (`r rt("Cruz", "change")`) in proportion to their probabilities, voter by voter. That's IIA at work, and whether it's believable is the subject of the next section: a voter drawn to a closer Rubio might well be more likely to come from Cruz, the other first-term senator, than from Trump.
+Rubio's average probability goes from `r rt("Rubio", "observed")` to `r rt("Rubio", "Rubio one point closer")`. The gain comes from Trump (`r rt("Trump", "change")`) and Cruz (`r rt("Cruz", "change")`) in proportion to their probabilities, voter by voter. That's IIA at work, and it's where the next section starts.
 
 ```{r}
 #| label: primary-robust
@@ -1282,8 +1336,71 @@ Two cautions about these data. First, the placements are the voters' own. Voters
 
 # Independence of irrelevant alternatives
 
-## Where IIA comes from
+## What IIA means in the model
 
+We've just seen IIA at work in the primary data, so start there. When we moved Rubio a point closer to every voter, Rubio gained and Trump and Cruz lost. But they didn't lose in just any way. For each voter, Trump and Cruz gave up the same *share* of their probability, so the odds that the voter prefers Trump to Cruz didn't move at all. @tbl-iia-voters shows it for the first three voters.
+
+```{r}
+#| label: tbl-iia-voters
+#| tbl-cap: "Predicted probabilities for the first three voters, as they placed the candidates and with Rubio one point closer, from the model with both distance and voter characteristics. The last column is the probability of Trump divided by the probability of Cruz."
+#| echo: true
+#| code-fold: true
+#| code-summary: "code"
+
+# each voter's probabilities for coefficients b and stacked data d
+# (rows ordered voter, then Trump, Cruz, Rubio)
+voter_probs <- function(b, d) {
+  X <- model.matrix(both_rhs, d)[, names(b)]
+  V <- matrix(X %*% b, ncol = 3, byrow = TRUE)
+  P <- exp(V) / rowSums(exp(V))
+  colnames(P) <- c("Trump", "Cruz", "Rubio")
+  P
+}
+
+p_placed <- voter_probs(coef(cl_both), primary_long)
+p_closer <- voter_probs(coef(cl_both), rubio_closer)
+
+iia_voters <- bind_rows(
+  as_tibble(p_placed[1:3, ]) %>% mutate(voter = 1:3, scenario = "as placed"),
+  as_tibble(p_closer[1:3, ]) %>% mutate(voter = 1:3, scenario = "Rubio one point closer")
+) %>%
+  mutate(ratio = Trump / Cruz) %>%
+  arrange(voter) %>%
+  select(voter, scenario, Trump, Cruz, Rubio, ratio)
+
+# largest change in any voter's Trump-to-Cruz ratio, across all voters
+max_ratio_change <- max(abs(p_closer[, "Trump"] / p_closer[, "Cruz"] -
+                            p_placed[, "Trump"] / p_placed[, "Cruz"]))
+
+iia_voters %>%
+  kable(digits = 3, col.names = c("voter", "", "Trump", "Cruz", "Rubio", "Trump / Cruz")) %>%
+  kable_styling(full_width = FALSE) %>%
+  add_header_above(c(" " = 2, "probability of preferring" = 3, " " = 1)) %>%
+  row_spec(c(2, 4), extra_css = "border-bottom: 2px solid #767676;")
+```
+
+```{r}
+#| label: iia-voter-numbers
+#| echo: false
+
+v1 <- function(p, cand) sprintf("%.2f", p[1, cand])
+v1_shrink <- sprintf("%.0f", 100 * (1 - p_closer[1, "Trump"] / p_placed[1, "Trump"]))
+v1_ratio  <- sprintf("%.2f", p_placed[1, "Trump"] / p_placed[1, "Cruz"])
+```
+
+Voter 1's probability of preferring Rubio goes from `r v1(p_placed, "Rubio")` to `r v1(p_closer, "Rubio")`. That has to come from somewhere, and it comes from Trump (`r v1(p_placed, "Trump")` to `r v1(p_closer, "Trump")`) and Cruz (`r v1(p_placed, "Cruz")` to `r v1(p_closer, "Cruz")`). Both shrink by the same `r v1_shrink` percent, so the ratio of Trump to Cruz is `r v1_ratio` before and after. Every voter in the data is the same way: across all `r nrow(primary)` of them, the largest change in the ratio of Trump to Cruz is `r format(max_ratio_change, digits = 1)`, which is zero up to rounding.
+
+That's the **independence of irrelevant alternatives**. In the logit, how a chooser weighs two alternatives against each other — here, Trump against Cruz — depends only on those two. Make a third alternative more attractive, add one, or take one away, and the ratio doesn't change. Rubio is *irrelevant* to the Trump-versus-Cruz comparison.
+
+What that means in practice is about substitution. Whenever one alternative gains, it takes probability from all the others in proportion to how likely they were. Whenever one alternative loses, or disappears, its probability goes to the others in proportion to how likely they were. The model has no other way to move probability around.
+
+Is that believable here? Rubio and Cruz were both first-term senators; Trump was the outsider. A voter who warms to Rubio might well be more likely to come from Cruz than from Trump. The model can't say so. The only way it can know that two alternatives are alike is through the variables we put in it.
+
+We've seen this property before. It's why the subsample binary logits came out close to the multinomial logit: the odds of a MID against no action are the same whether or not the GATT and "both" months are in the data, because the model says they must be.
+
+So where does IIA come from? From the assumption about the part of utility we don't observe. The logit assumes that whatever we didn't measure about a voter's liking for Trump has nothing to do with what we didn't measure about her liking for Cruz or Rubio. The errors are independent across alternatives, and each has the same distribution. IIA isn't an extra assumption on top of that; it's the same assumption, showing up in the probabilities. With two alternatives it costs nothing. With three or more, it limits how choosers can move among the alternatives.
+
+::: {.callout-note collapse="true" title="The math: why the other alternatives drop out"}
 Take the ratio of the probabilities of any two alternatives, $j$ and $k$, in the multinomial logit:
 
 $$
@@ -1294,25 +1411,16 @@ $$
 \end{aligned}
 $$
 
-The denominators cancel, and with them every other alternative. The odds of $j$ against $k$ depend only on $j$ and $k$. Add an alternative to the menu or take one away, and the odds of $j$ against $k$ don't change. Every other alternative is *irrelevant* to the comparison between $j$ and $k$. That's the **independence of irrelevant alternatives**, and it holds in the conditional logit too, with $x_{ij}\beta$ and $x_{ik}\beta$ in place of $x_i\beta_j$ and $x_i\beta_k$.
+The denominators are the same, so they cancel, and with them every other alternative. The odds of $j$ against $k$ depend only on $j$ and $k$. The same holds in the conditional logit, with $x_{ij}\beta$ and $x_{ik}\beta$ in place of $x_i\beta_j$ and $x_i\beta_k$. It's also the structure behind proportional hazards: in the Cox model, the ratio of two units' hazards is $e^{(x_i - x_k)\beta}$, which doesn't depend on who else is in the risk set, for the same reason.
 
-We've seen this property twice already. It's what made the subsample binary logits work: the odds of a MID against no action were the same whether or not the other two actions were in the data, because the model says they must be. It's also the structure behind proportional hazards: in the Cox model, the ratio of two units' hazards is $e^{(x_i - x_k)\beta}$, which depends on nothing but those two units — not on time, and not on who else is in the risk set — for the same reason. The shared denominator cancels.
-
-Where does it come from? Go back to the derivation and find the step that produced the cancelling denominator. It's the red product: the probability that every other alternative falls short is a product of identical CDFs, one per alternative. That product is what made the best of the rest a single Gumbel with systematic utility $\ln\sum_{k \neq j} e^{V_{ik}}$, and that log-sum is where the denominator came from. That step used both halves of i.i.d. **Independence** made it a product; **identical distribution** made every factor the same $F$. Take away either one and the probability no longer has the form $e^{V_{ij}}/\sum_k e^{V_{ik}}$, the denominator no longer cancels from the ratio, and the odds of $j$ against $k$ can depend on what else is on the menu.
-
-So IIA is not a separate assumption we make on top of the logit. It's the i.i.d. assumption about unobserved utility, seen from the side of the probabilities. **IIA in the choice probabilities and i.i.d. in the errors are the same assumption.** With two alternatives it costs nothing we can detect. With three or more, it restricts how choosers substitute among alternatives.
+The shared denominator comes from the red product in the derivation: the probability that every other alternative falls short is a product of identical CDFs, one per alternative. Independence made it a product; identical distribution made every factor the same. Take away either one and the probability no longer has the form $e^{V_{ij}}/\sum_k e^{V_{ik}}$, the denominator no longer cancels, and the odds of $j$ against $k$ can depend on what else is on the menu.
+:::
 
 ## Red bus, blue bus
 
-The example in nearly every econometrics book. Commuters choose between a car and a red bus, and half take each:
+This is the example in nearly every econometrics book. Commuters choose between driving and taking a red bus, and half do each. Then a second company starts running blue buses on the same route: same buses, same schedule, different paint. What happens? Nobody who drove starts taking the bus because it now comes in blue. The bus riders split between the red buses and the blue ones, so the shares become car 0.5, red bus 0.25, blue bus 0.25.
 
-$$
-\frac{Pr(\text{car})}{Pr(\text{red bus})} = \frac{0.5}{0.5} = 1
-$$
-
-A blue bus company starts running the same route with the same buses; only the paint differs. Nobody who drove will switch to the bus because the bus is now blue. The blue bus will take riders from the red bus. Realistically, the shares become car 0.5, red bus 0.25, blue bus 0.25, and the ratio of car to red bus goes from 1 to 2.
-
-The logit can't produce that. IIA requires the car-to-red-bus ratio to stay at 1, so the model's prediction after the blue bus arrives is one third each: the blue bus draws equally, in proportion, from the car and the red bus. The model is wrong because the two buses share an unobserved attribute — being a bus — that commuters care about. In utility terms, $\varepsilon_{i,\text{red}}$ and $\varepsilon_{i,\text{blue}}$ are nearly perfectly correlated: a commuter who dislikes buses dislikes both. The errors are not independent, and the multinomial logit's prediction fails because it assumes they are.
+The logit can't get there. Before the blue bus, the odds of car against red bus were 1 to 1, and IIA says they have to stay 1 to 1. So the model predicts a third each: the blue bus takes riders from the car and the red bus in proportion to their shares, as if some drivers had just been waiting for a blue bus.
 
 ```{r}
 #| label: fig-redbus
@@ -1347,34 +1455,30 @@ ggplot(redbus, aes(x = share, y = mode)) +
   theme_bu()
 ```
 
-The general version: **when two alternatives are close substitutes for reasons the model doesn't measure, IIA fails.** And substitution is the question in a great many applications of these models — which party loses votes when a new one enters, which foreign policy tool a leader gives up when she chooses another. That's an uncomfortable combination.
+What went wrong? The two buses have something in common that commuters care about — they're buses — and the model doesn't know it. Commuters who don't like buses don't like either bus; commuters who like buses like both. That shared, unmeasured taste is what the logit assumes away when it treats each alternative's error as unrelated to the others'. So **when two alternatives are close substitutes for reasons the model doesn't measure, IIA fails.** And substitution is often the question we care about: which party loses votes when a new one enters, which foreign policy tool a leader gives up when she chooses another.
 
 ::: {.callout-note title="Two things called IIA"}
-You may have met "independence of irrelevant alternatives" in a formal theory course, as a consistency requirement on a chooser: if a diner picks chicken soup over vegetable, learning that the kitchen also has noodle soup shouldn't make him switch to vegetable. Anyone who ranks the alternatives (completely and transitively) and takes his favorite meets it automatically. (Arrow's IIA, from social choice, is a cousin: a condition on how a group's rankings are combined into one. It isn't the one here either.)
+You may have met "independence of irrelevant alternatives" in a formal theory course, as a rule for a single chooser: if you'd pick chicken soup over vegetable, learning that the kitchen also has noodle soup shouldn't switch you to vegetable. Anyone who ranks the options and takes her favorite passes that test, and every chooser in the random utility model does. (Arrow's IIA, from social choice, is a different thing again.)
 
-The random utility model builds that rational choice assumption in. Every chooser ranks the alternatives and picks her favorite, so every chooser meets the formal-theory IIA. The multinomial logit's IIA, due to @luce1959, is about something else: the choice *probabilities*. And the probabilities aren't about any one chooser. They describe how a group of choosers who look the same to us, because they have the same $x$, split their choices. They aren't the same, of course. Each has her own $\varepsilon$, which stands for everything about her that we didn't measure.
-
-So the logit's IIA is an assumption about that group: that whatever we didn't measure about the choosers affects each alternative separately. In the bus example, every commuter ranks car, red bus, and blue bus and takes her favorite, and nobody's ranking of car against red bus changes when the blue bus arrives. But commuters differ in something we didn't measure, how they feel about buses, and that raises or lowers both buses at once. The blue bus draws its riders from the commuters who like buses, not from the drivers, and the ratio of car to red bus changes. Voters work the same way: a new candidate who draws mostly from one existing candidate's supporters changes the ratio of the two candidates' shares without a single voter changing her ranking of them.
-
-When the multinomial logit's IIA fails, then, the choosers aren't irrational. They differ in ways we didn't measure, and those differences affect several alternatives at once. That's what correlated errors are.
+The logit's IIA [@luce1959] is about the probabilities, and the probabilities describe a group: how choosers who look the same to us, because they have the same $x$, split their choices. They aren't really the same; they differ in things we didn't measure. In the bus example, nobody changes her ranking of car against red bus when the blue bus shows up. The ratio of car to red bus changes anyway, because the blue bus pulls its riders from the people who like buses. So when the logit's IIA fails, the choosers aren't being irrational. They differ in ways we didn't measure, and those differences make some alternatives rise and fall together.
 :::
 
 ## IIA failure is a specification problem
 
-If IIA is an assumption about the errors, then what's in the errors determines whether it holds. And what's in the errors is whatever we left out of the model. That makes IIA failure a specification problem, of a kind we've seen before: in the count models, the negative binomial's $\alpha$ measured heterogeneity the model didn't account for, and the habit was to treat $\alpha > 0$ as a reason to look for the variables that would explain it. The same habit applies here.
+If IIA comes from the errors, and the errors are whatever we left out of the model, then whether IIA holds depends on what we left out. Leave out something that makes voters like two alternatives together, and those two alternatives' errors move together. Put it in, and they may not.
 
 To see it, we need to know where choosers would go if an alternative disappeared, and real data can't tell us that. So I'll simulate an election where I know the answer.
 
-There are 20,000 voters and four parties on a left-right scale: Left, Center, Right, and Far Right. Voters prefer parties close to them on that scale. They also differ in one more way, $w_i$ — think of it as anti-immigrant sentiment — that raises a voter's utility for *both* parties of the right. Everything else about utility is i.i.d. Gumbel, so the multinomial logit's assumptions are true, as long as the model includes both ideology and $w_i$.[^sim-utility]
+There are 20,000 voters and four parties on a left-right scale: Left, Center, Right, and Far Right. Voters prefer parties close to them on that scale. They also differ in one more way, $w$ — think of it as anti-immigrant sentiment — that makes a voter like *both* parties of the right more. Beyond that, the unmeasured parts of utility follow the logit's assumptions exactly, so a logit with ideology and $w$ is the right model.[^sim-utility]
 
-[^sim-utility]: Utility is $U_{ij} = \alpha_j - (\theta_i - p_j)^2 + \delta\, w_i \cdot \mathbb{1}[j \in \{\text{Right}, \text{Far Right}\}] + \varepsilon_{ij}$, where $\theta_i$ is the voter's position (standard normal), $p_j$ is the party's (−1, 0, 1, and 1.6), $\alpha_j$ is a party constant, and $w_i$ is standard normal. I set $\delta$ so that if $w_i$ is left out of the model, the Right's and Far Right's errors are correlated at 0.9.
+[^sim-utility]: Utility is $U_{ij} = \alpha_j - (\theta_i - p_j)^2 + \delta\, w_i \cdot \mathbb{1}[j \in \{\text{Right}, \text{Far Right}\}] + \varepsilon_{ij}$, where $\theta_i$ is the voter's position (standard normal), $p_j$ is the party's (−1, 0, 1, and 1.6), $\alpha_j$ is a party constant, $w_i$ is standard normal, and the $\varepsilon_{ij}$ are i.i.d. Gumbel. I set $\delta$ so that if $w_i$ is left out of the model, the Right's and Far Right's errors are correlated at 0.9.
 
-Now take the Far Right off the ballot. Where do its voters go? Because I simulated the election, I know every voter's utility for every party, so I know the truth. I compare it to the predictions of two conditional logits, both with ideological distance:
+Now take the Far Right off the ballot. Where do its voters go? Because I built the election, I know. I compare the truth to the predictions of two conditional logits, both with ideological distance:
 
-- one that includes $w_i$ (interacted with the party dummies), and
-- one that leaves $w_i$ out. Then $w_i$ ends up in the error terms of both the Right and the Far Right, the same unmeasured piece of utility in each, which makes their errors correlated.
+- one that includes anti-immigrant sentiment, $w$ (interacted with the party dummies), and
+- one that leaves it out. Then $w$ is part of the unmeasured utility for both the Right and the Far Right, and those two parties' errors move together: the red bus and the blue bus again.
 
-Each model's prediction follows IIA: a Far Right voter's probability is spread over the remaining parties in proportion to the probabilities the model gives her for them.
+Both models follow IIA in their predictions: a Far Right voter's probability gets handed out to the other parties in proportion to how likely the model says she was to vote for each.
 
 ```{r}
 #| label: sim-election-setup
@@ -1482,11 +1586,11 @@ to_right <- function(s) sprintf("%.2f", destinations$share[destinations$series =
                                                              destinations$party == "Right"])
 ```
 
-**The model with $w_i$ gets it right.** It imposes IIA too — every conditional logit does — and it predicts that `r to_right("Model with w")` of Far Right voters go to the Right; the truth is `r to_right("True")`. Far Right voters are close to the Right in ideology and share $w_i$ with Right voters, and the model measures both, so what's left in the errors really is unrelated across parties. **Similarity the model measures doesn't violate IIA.**
+**The model with $w$ gets it right.** It imposes IIA too — every conditional logit does — and it predicts that `r to_right("Model with w")` of Far Right voters go to the Right; the truth is `r to_right("True")`. The model knows why Far Right voters are like Right voters: they're close on ideology, and they share anti-immigrant sentiment. With both in the model, what's left unmeasured really is unrelated across parties, and IIA is a fine assumption. **Similarity the model measures doesn't violate IIA.**
 
-**The model without $w_i$ gets it wrong.** It sends `r to_right("Model without w")` to the Right and spreads the rest over the Center and the Left in proportion to their predicted probabilities, as IIA requires. What Far Right voters share with Right voters is now in the errors, where the model can't see it. That's the red bus in a political setting. And the damage isn't confined to substitution: the distance coefficient, whose true value is −1, is `r sprintf("%.2f", coef(fit_nw)["dist"])` in this model and `r sprintf("%.2f", coef(fit_w)["dist"])` in the one with $w_i$. Leaving $w_i$ out changes the variance of the errors, and in a logit that changes the other coefficients too [@mood2010].
+**The model without $w$ gets it wrong.** It sends only `r to_right("Model without w")` to the Right and hands the rest to the Center and the Left in proportion to their predicted probabilities, as IIA requires. What Far Right voters have in common with Right voters is now in the errors, where the model can't see it. And it isn't only the substitution that's off. The distance coefficient, which is −1 in the simulation, is `r sprintf("%.2f", coef(fit_nw)["dist"])` in this model and `r sprintf("%.2f", coef(fit_w)["dist"])` in the one with $w$. Leaving a variable out of a logit changes the other coefficients, even when it's unrelated to them [@mood2010].
 
-Putting these together: the unobserved part of utility is correlated across alternatives when something that affects choosers' utility for several alternatives in the same way is left out of the model. Measure it and put it in, and the errors that remain may well be close enough to i.i.d. for the multinomial logit to be the right model. Leave it out, and IIA fails, the substitution patterns are wrong, and the coefficients are biased. **The i.i.d. problem is a specification problem.**
+Putting these together: IIA fails when the model leaves out something that makes choosers like several alternatives together. Measure it and put it in, and the logit may well be the right model. Leave it out, and the model gets substitution wrong, and the coefficients too. So when IIA looks doubtful, the first question to ask is what we've left out.
 
 ## What's next
 

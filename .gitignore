@@ -232,6 +232,7 @@ zorntweet.png
 # binarymodels26.R are the published ones.
 binaryextensions126.R
 causalinfidelity26.R
+choiceA26-demo.R
 causallens26.R
 discretehazards26.R
 countA26.R
